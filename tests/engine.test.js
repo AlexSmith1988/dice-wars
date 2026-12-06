@@ -44,7 +44,50 @@ function checkMap(map) {
   assert.ok(island.length === 1, 'every territory can reach every other');
 }
 
+/** The lakes of a map, largest first: stretches of sea that the ocean round the grid cannot reach. */
+function lakes(map) {
+  const sea = new Set();
+  const queue = [];
+  for (let cell = 0; cell < map.size; cell++) {
+    const edge = cell < map.cols || cell >= map.size - map.cols || cell % map.cols === 0 || cell % map.cols === map.cols - 1;
+    if (edge && !map.land[cell]) {
+      sea.add(cell);
+      queue.push(cell);
+    }
+  }
+  for (let q = 0; q < queue.length; q++) {
+    for (const n of neighbouringCells(map, queue[q])) if (!map.land[n] && !sea.has(n)) {
+      sea.add(n);
+      queue.push(n);
+    }
+  }
+  const out = [];
+  for (let cell = 0; cell < map.size; cell++) {
+    if (map.land[cell] || sea.has(cell)) continue;
+    const lake = [cell];
+    sea.add(cell);
+    for (let q = 0; q < lake.length; q++) {
+      for (const n of neighbouringCells(map, lake[q])) if (!map.land[n] && !sea.has(n)) {
+        sea.add(n);
+        lake.push(n);
+      }
+    }
+    out.push(lake.length);
+  }
+  return out.sort((a, b) => b - a);
+}
+
+/** Land cells with at most `most` land neighbours: the thin parts of an island. */
+function thinCells(map, most) {
+  let thin = 0;
+  for (let cell = 0; cell < map.size; cell++) {
+    if (map.land[cell] && neighbouringCells(map, cell).filter((n) => map.land[n]).length <= most) thin++;
+  }
+  return thin;
+}
+
 const maps = (count, options) => Array.from({ length: count }, (_, seed) => DW.generateMap(new DW.RNG(seed + 1), options));
+const average = (numbers) => numbers.reduce((a, b) => a + b, 0) / numbers.length;
 
 /** Five territories in a row, 0-1-2-3-4, for hand-built positions. */
 function lineGame(players = 2) {
@@ -91,6 +134,40 @@ test('a seed reproduces the same map', () => {
 test('maps generate on other grid sizes', () => {
   checkMap(DW.generateMap(new DW.RNG(3), { cols: 12, rows: 9, territories: 10 }));
   checkMap(DW.generateMap(new DW.RNG(4), { cols: 40, rows: 14, territories: 40 }));
+  for (const seed of [5, 6, 7, 8]) checkMap(DW.generateMap(new DW.RNG(seed), { cols: 12, rows: 9, territories: 10 }));
+  for (const seed of [9, 10, 11, 12]) checkMap(DW.generateMap(new DW.RNG(seed), { cols: 40, rows: 14, territories: 40 }));
+});
+
+test('islands take many shapes: lakes, arms, narrow necks', () => {
+  const sample = maps(300);
+  const waters = sample.map((map) => lakes(map));
+  const share = (test) => waters.filter(test).length / sample.length;
+  assert.ok(share((own) => own.length > 0) > 0.55, 'most islands have a lake');
+  assert.ok(share((own) => own.length === 0) > 0.1, 'but plenty have none');
+  assert.ok(share((own) => own[0] >= 12) > 0.3, 'and many a sizeable one');
+  assert.ok(average(sample.map((map) => thinCells(map, 1))) > 0.2, 'narrow necks and spits, thin enough to end in a single cell');
+  assert.ok(average(sample.map((map) => thinCells(map, 2))) > 2.5, 'and a fair share of thin coast');
+});
+
+test('whatever its shape, an island is much the same size and takes the same room', () => {
+  const sample = maps(300);
+  const areas = sample.map((map) => map.land.reduce((total, value) => total + value, 0));
+  assert.ok(average(areas) > 250 && average(areas) < 310, `mean area ${average(areas)}`);
+  assert.ok(Math.min(...areas) >= 230, `smallest ${Math.min(...areas)}`);
+  assert.ok(Math.max(...areas) <= 350, `largest ${Math.max(...areas)}`);
+  // Every island fits inside an ellipse this much smaller than the grid, counted from its centre.
+  const across = DW.ISLAND_REACH.x * DW.SQRT3 * (DW.MAP_COLS - 0.5);
+  const tall = DW.ISLAND_REACH.y * 1.5 * (DW.MAP_ROWS - 1);
+  for (const map of sample) {
+    const xs = [];
+    const ys = [];
+    for (let cell = 0; cell < map.size; cell++) if (map.land[cell]) {
+      xs.push(map.xy[cell * 2]);
+      ys.push(map.xy[cell * 2 + 1]);
+    }
+    assert.ok(Math.max(...xs) - Math.min(...xs) <= across + 0.01, `an island ${Math.max(...xs) - Math.min(...xs)} units across`);
+    assert.ok(Math.max(...ys) - Math.min(...ys) <= tall + 0.01, `an island ${Math.max(...ys) - Math.min(...ys)} units tall`);
+  }
 });
 
 test('win probabilities match brute force', () => {

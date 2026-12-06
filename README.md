@@ -15,24 +15,26 @@ Conquer an island one dice roll at a time. Every territory holds a pack of dice:
 - At the end of your turn you get **one die per territory in your largest connected group** (the first number on each player's chip), so keep your empire in one piece and split up your rivals'.
 - A territory holds at most **8 dice**. Dice that do not fit are kept in reserve (the small **+N** on the chip), up to 64, and land on later turns.
 - A player with no territories is out. The last player standing wins.
+- **Score.** Every territory you take is worth **+1** and every one you lose costs **1**; a failed attack costs nothing. Your score (the star on your chip) carries over from game to game.
 
 Keyboard: **E** ends your turn, **Esc** deselects.
 
-![The dice roll in the side panel](docs/battle.png)
+![A picked territory, the targets lit, and the last roll in the side panel](docs/battle.png)
 
 ## Features
 
 - **Choose your island.** It is dealt on the start screen, in full view: press **Another island** until you like it, and **Start game** plays the one on show.
+- **Islands with character.** A new island every game, in many shapes: lobes joined by narrow necks, peninsulas, bays and inlets, and lakes in the middle of the land.
+- **A score that carries over.** It goes up by 1 for each territory you take and down by 1 for each one you lose, and is kept from game to game on your chip, on the start screen and on the result.
 - **Dice you can count.** Each territory shows its dice as small three-dimensional dice, in packs of up to four, with the number on a tag in front.
 - **No pop-ups.** A battle is rolled in the side panel: the dice on show in the middle, and a log of past throws underneath, newest first, with your own throws highlighted.
 - **Second chances.** The menu in mid-game offers to go back to the game, start the same island over, or deal another one.
-- A new random island every game
 - 2 to 8 players: you against the classic computer opponent, which never attacks with fewer dice and gangs up on a runaway leader
 - English and Russian interface, following your browser language (change it on the start screen or with the **RU / EN** button)
 - Sound effects synthesised in the browser, with a mute button
 - Normal and fast animation speed
 - Mouse and touch input, with a layout that adapts from phones to desktops
-- Settings are remembered between visits
+- Your score and settings are remembered between visits by your browser
 
 ## Run it locally
 

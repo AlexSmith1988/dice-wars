@@ -10,8 +10,17 @@
   const ICONS = {
     income: '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="3"/><path d="M8 5.5v5M5.5 8h5"/></svg>',
     land: '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l5.6 3.2v6.6L8 14.5l-5.6-3.2V4.7z"/></svg>',
+    score: '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.6l1.6 4.2 4.5.2-3.5 2.8 1.2 4.4L8 10.7l-3.8 2.5 1.2-4.4L2 6l4.4-.2z"/></svg>',
   };
   const LOG_MAX = 300;              // throws kept in the log
+  const SCORE_TAKEN = 1;            // points for a territory you capture
+  const SCORE_LOST = -1;            // points for a territory you lose
+
+  // Your score carries over from game to game; the browser keeps it between visits.
+  const kept = read('score', 0);
+  const score = { all: typeof kept === 'number' && Number.isFinite(kept) ? Math.trunc(kept) : 0, game: 0 };
+  const shown = (n) => (n < 0 ? '−' + -n : String(n));            // a total
+  const change = (n) => (n > 0 ? '+' + n : shown(n));             // a gain or loss, with its sign
 
   const settings = { players: 7, fast: false, sound: true };
 
@@ -119,6 +128,7 @@
         '<span class="player__name"></span>' +
         '<span class="player__stat" data-title="income">' + ICONS.income + '<b></b></span>' +
         '<span class="player__stat" data-title="territories">' + ICONS.land + '<b></b></span>' +
+        (player.isHuman ? '<span class="player__stat player__score" data-title="score.hint">' + ICONS.score + '<b></b></span>' : '') +
         '<span class="player__stock"></span>';
       el.querySelectorAll('.player__stat').forEach((stat) => { stat.title = t(stat.dataset.title); });
       el.querySelector('.player__stock').title = t('stock');
@@ -129,6 +139,7 @@
         name: el.querySelector('.player__name'),
         income: stats[0],
         land: stats[1],
+        score: el.querySelector('.player__score b'),
         stock: el.querySelector('.player__stock'),
       };
       chip.name.textContent = playerName(player.id);
@@ -154,8 +165,21 @@
       chip.income.textContent = player.income;
       chip.land.textContent = player.territories;
       chip.stock.textContent = player.stock > 0 ? '+' + player.stock : '';
+      if (chip.score) chip.score.textContent = shown(score.all);
     });
     $('end-turn').disabled = app.phase !== 'human';
+  }
+
+  /** The score carried over from earlier games, on the start screen. */
+  function renderScore() {
+    $('score-total').textContent = shown(score.all);
+  }
+
+  /** Points a settled throw is worth to you: a territory won or lost. An attack that fails costs nothing. */
+  function scored(battle) {
+    const me = humanPlayer().id;
+    if (battle.attacker === me) return battle.success ? SCORE_TAKEN : 0;
+    return battle.defender === me && battle.success ? SCORE_LOST : 0;
   }
 
   function renderPlayerChoices() {
@@ -435,6 +459,7 @@
     renderPlayers();
     setStatus('tagline');
     updateHud();
+    renderScore();
     syncMenu();
   }
 
@@ -487,6 +512,7 @@
     app.spectating = false;
     resetView();
     clearTable();
+    score.game = 0;                  // the next result is scored on its own; the running total carries on
     if (restart || over) app.game = deal(restart ? app.game.map : island());
     renderer.setGame(app.game);
     renderPlayers();
@@ -581,6 +607,13 @@
     later(() => {
       game.applyAttack(from, to, battle.attackRolls, battle.defendRolls);
       battle.settled = true;           // no frame may have run to say so, if the tab was in the background
+      const points = scored(battle);
+      if (points) {
+        score.all += points;
+        score.game += points;
+        write('score', score.all);
+        renderScore();
+      }
       sound.play(battle.success ? 'win' : 'lose');
       app.battle = null;
       app.lastThrow = battle;
@@ -628,6 +661,7 @@
     $('result-note').textContent = kind === 'eliminated'
       ? t('result.eliminatedNote')
       : t('result.turns', { n: game.turnCount });
+    $('result-score').textContent = t('score.result', { change: change(score.game), total: shown(score.all) });
     $('result-watch').hidden = kind !== 'eliminated';
     show($('result-overlay'));
     (kind === 'eliminated' ? $('result-watch') : $('result-again')).focus();

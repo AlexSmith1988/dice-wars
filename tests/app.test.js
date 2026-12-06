@@ -102,6 +102,8 @@ function boot(options = {}) {
   const earliest = () => Array.from(timers.entries()).sort((a, b) => a[1].at - b[1].at)[0];
   const fire = ([id, timer]) => { timers.delete(id); clock.now = timer.at; timer.fn(); };
 
+  const stored = options.stored || {};                 // what earlier visits left in the browser's storage
+  const saved = new Map();                             // what this visit writes there
   const elements = new Map();
   const document = {
     title: '',
@@ -123,7 +125,10 @@ function boot(options = {}) {
     requestAnimationFrame: (fn) => { frames.push(fn); return frames.length; },
     performance: { now: () => clock.now },
     navigator: { language: options.language || 'en-US' },
-    localStorage: { getItem: () => null, setItem() {} },
+    localStorage: {
+      getItem: (key) => (Object.hasOwn(stored, key) ? stored[key] : null),
+      setItem: (key, value) => saved.set(key, value),
+    },
     matchMedia: () => ({ matches: false }),
     ResizeObserver: class { observe() {} },
     addEventListener() {},
@@ -147,6 +152,7 @@ function boot(options = {}) {
   return {
     context,
     clock,
+    saved,
     el: (id) => document.getElementById(id),
     timers,
     /** Runs every pending timer in order, however far the clock has to move. */
@@ -742,6 +748,82 @@ test('the player count can be chosen before the game', () => {
   assert.equal(diceWars.app.phase, 'menu');
   app.el('start').dispatch('click');
   assert.equal(game(app).players.length, 2);
+});
+
+test('the score counts the territories you take and lose, and carries over to the next game', () => {
+  const app = boot({ stored: { 'dicewars:score': '40' } });
+  const { diceWars } = app.context;
+  const t = diceWars.DW.t;
+  const sign = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + -n : '0');        // how a gain or a loss is written
+  const total = () => app.el('score-total').textContent;
+  const mine = () => app.el('players').children[0].querySelector('.player__score b').textContent;
+  const state = diceWars.app;
+  let before = 40;                                 // the score as the game began
+  let taken = 0;                                   // territories you have captured in the game so far
+  let lost = 0;                                    // and those you have lost
+  let kept;                                        // what the browser has been asked to keep, once anything is scored
+  const worth = () => String(before + taken - lost);                    // the score as it should stand by now
+  // Count each throw as it reaches the log, which keeps its newest 300 entries only.
+  let log = state.log;
+  const count = (list) => {
+    const unshift = list.unshift;
+    list.unshift = function (entry) {
+      if (entry.attacker === 0 && entry.success) { taken += 1; kept = worth(); }
+      if (entry.defender === 0 && entry.success) { lost += 1; kept = worth(); }
+      return unshift.call(this, entry);
+    };
+  };
+  count(log);
+  Object.defineProperty(state, 'log', {                            // a new game brings a new log, and a fresh count
+    get: () => log,
+    set: (list) => { log = list; if (kept !== undefined) before = Number(kept); taken = 0; lost = 0; count(list); },
+  });
+  const playOut = () => {
+    for (let rounds = 0; state.phase !== 'over'; rounds++) {
+      assert.ok(rounds < 400, 'the game ends');
+      app.runUntilIdle();
+      if (state.phase === 'human') app.el('end-turn').dispatch('click');   // you always pass
+    }
+  };
+  assert.equal(total(), '40', 'the start screen shows the score kept from earlier games');
+
+  startIntoHumanTurn(app);
+  assert.equal(mine(), worth(), 'your chip shows the running score, the others\' attacks included');
+  const { battle } = throwOnce(app);                               // your first throw of the game
+  assert.equal(taken, battle.success ? 1 : 0, 'a captured territory is worth a point, and a failed attack costs nothing');
+  assert.equal(total(), worth());
+  assert.equal(mine(), worth());
+  assert.equal(app.saved.get('dicewars:score'), kept, 'and the new score is kept for the next visit');
+
+  for (let turn = 0; turn < 80 && state.phase === 'human' && !lost; turn++) {
+    app.el('end-turn').dispatch('click');                          // pass, and let the others play
+    app.runUntilIdle();
+  }
+  assert.ok(lost > 0, 'the others have taken territories from you');
+  assert.equal(mine(), worth(), 'each territory lost costs a point');
+
+  playOut();
+  const first = taken - lost;                                     // what this game was worth
+  const stand = before + first;                                   // and the score it leaves behind
+  assert.equal(app.el('result-score').textContent, t('score.result', { change: sign(first), total: String(stand) }), 'the result says what this game was worth');
+
+  app.el('result-again').dispatch('click');
+  assert.equal(mine(), String(stand), 'a new game does not reset the score');
+  assert.equal(total(), String(stand));
+  playOut();
+  const second = taken - lost;
+  assert.equal(app.el('result-score').textContent, t('score.result', { change: sign(second), total: String(stand + second) }),
+    'the next game is scored on its own, on top of the running total');
+  assert.equal(app.saved.get('dicewars:score'), kept);
+});
+
+test('a score that cannot be made sense of counts as none', () => {
+  for (const kept of ['"many"', 'null', '{"points": 3}', '[3]', 'NaN']) {
+    assert.equal(boot({ stored: { 'dicewars:score': kept } }).el('score-total').textContent, '0', kept);
+  }
+  assert.equal(boot({ stored: { 'dicewars:score': '-7' } }).el('score-total').textContent, '−7', 'a score may be below zero');
+  assert.equal(boot({ stored: { 'dicewars:score': '12.9' } }).el('score-total').textContent, '12', 'whole points only');
+  assert.equal(boot().saved.has('dicewars:score'), false, 'nothing is stored until there is a score to store');
 });
 
 test('on a phone the island is laid out in the part of the board above the menu sheet', () => {

@@ -170,6 +170,8 @@ body {
 
 .player__stat b { color: var(--text); }
 
+.player__score b { color: var(--gold); }
+
 .player__stock:not(:empty) {
   position: absolute;
   top: -8px;
@@ -534,6 +536,7 @@ body {
   .overlay--menu .panel { padding: 14px; }
   .overlay--menu .panel__title { margin-bottom: 6px; font-size: 20px; }
   .overlay--menu .panel__lead { display: none; }
+  .overlay--menu .panel__score { margin: 0 0 12px; }
   .overlay--menu .field { margin-bottom: 10px; }
   .overlay--menu .field__label { margin-bottom: 4px; font-size: 12px; }
   .overlay--menu .btn--big { min-height: 40px; padding: 8px 10px; font-size: 15px; }
@@ -565,6 +568,23 @@ body {
 }
 
 .panel__lead { margin: 0 0 20px; color: var(--muted); }
+
+/* The score carried over from earlier games: on the start screen and on the result. */
+.panel__score {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: -10px 0 18px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.panel__score b {
+  color: var(--gold);
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
 
 .field { margin: 0 0 20px; }
 .field__label { display: block; margin-bottom: 8px; color: var(--muted); font-size: 14px; }

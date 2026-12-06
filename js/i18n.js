@@ -21,6 +21,9 @@
       start: 'Start game',
       restart: 'Start over',
       reroll: 'Another island',
+      score: 'Score',
+      'score.hint': '+1 for each territory you take, −1 for each one you lose. It carries over from game to game.',
+      'score.result': 'Score: {change} this game, {total} in all',
       howToPlay: 'How to play',
       you: 'You',
       'color.purple': 'Purple',
@@ -72,6 +75,7 @@
       'rules.3': 'Both sides roll all the dice on their territory and add them up. If the attacker scores higher, the territory changes hands and all attacking dice but one move in. On a tie or a lower score, the defender keeps the territory. Either way, the attacking territory is left with one die.',
       'rules.4': 'A territory holds at most 8 dice. When you end your turn you get one new die per territory in your largest connected group, so keep your empire in one piece and split up your rivals.',
       'rules.5': 'New dice land on random territories. Dice that do not fit are kept in reserve for later turns, up to 64.',
+      'rules.6': 'Your score goes up by 1 for every territory you take and down by 1 for every one you lose, and carries over from game to game.',
     },
     ru: {
       'meta.description': '«Цифровая империя»: пошаговая стратегия о кубиках и территориях. Захватите остров, побеждая соседей бросками кубиков.',
@@ -91,6 +95,9 @@
       start: 'Начать игру',
       restart: 'Начать заново',
       reroll: 'Другой остров',
+      score: 'Счёт',
+      'score.hint': '+1 за каждую взятую территорию, −1 за каждую потерянную. Счёт сохраняется между играми.',
+      'score.result': 'Счёт: {change} за игру, всего {total}',
       howToPlay: 'Как играть',
       you: 'Вы',
       'color.purple': 'Фиолетовый',
@@ -142,6 +149,7 @@
       'rules.3': 'Обе стороны бросают все кубики на своей территории и складывают очки. Если у атакующего больше, территория переходит к нему вместе со всеми кубиками, кроме одного. При ничьей или меньшем счёте защитник удерживает территорию. В любом случае на атаковавшей территории остаётся один кубик.',
       'rules.4': 'На территории помещается не больше 8 кубиков. В конце хода вы получаете по одному кубику за каждую территорию в самой большой связанной группе, поэтому держите империю единой и разрывайте владения соперников.',
       'rules.5': 'Новые кубики расставляются по случайным территориям. Не поместившиеся остаются в запасе до следующих ходов, максимум 64.',
+      'rules.6': 'Счёт растёт на 1 за каждую взятую территорию и падает на 1 за каждую потерянную; он сохраняется от игры к игре.',
     },
   };
 

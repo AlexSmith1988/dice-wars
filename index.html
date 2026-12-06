@@ -59,6 +59,7 @@
         <div class="panel" id="menu-panel">
           <h2 class="panel__title" id="menu-title"><span class="brand__die" aria-hidden="true"></span><span data-i18n="title">Dice Wars</span></h2>
           <p class="panel__lead" data-i18n="tagline">Take the island one dice roll at a time.</p>
+          <p class="panel__score"><span data-i18n="score">Score</span><b id="score-total">0</b></p>
           <div class="field">
             <span class="field__label" id="players-label" data-i18n="players">Players</span>
             <div class="seg" id="players-choice" role="group" aria-labelledby="players-label"></div>
@@ -80,6 +81,7 @@
               <li data-i18n="rules.3">Both sides roll one die each and add them up. If the attacker scores higher, the territory changes hands and all attacking dice but one move in. On a tie or a lower score, the defender keeps the territory. Either way, the attacking territory is left with one die.</li>
               <li data-i18n="rules.4">A territory holds at most 8 dice. When you end your turn you get one new die per territory in your largest connected group, so keep your empire in one piece and split up your rivals.</li>
               <li data-i18n="rules.5">New dice land on random territories. Dice that do not fit are kept in reserve for later turns, up to 64.</li>
+              <li data-i18n="rules.6">Your score goes up by 1 for every territory you take and down by 1 for every one you lose, and carries over from game to game.</li>
             </ol>
           </details>
         </div>
@@ -93,6 +95,7 @@
     <div class="panel">
       <h2 class="panel__title" id="result-title"></h2>
       <p class="panel__lead" id="result-note"></p>
+      <p class="panel__score" id="result-score"></p>
       <div class="panel__actions">
         <button class="btn btn--primary btn--big" id="result-again" type="button" data-i18n="result.again">Play again</button>
         <button class="btn btn--big" id="result-watch" type="button" data-i18n="result.watch" hidden>Watch the rest</button>

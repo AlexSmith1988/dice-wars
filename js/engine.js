@@ -14,6 +14,13 @@
   const MAP_ROWS = 20;
   const MAP_TERRITORIES = 27;
   const SQRT3 = Math.sqrt(3);
+  const TAU = Math.PI * 2;
+  const SECTOR = Math.PI / 3;               // the angle between a hexagon and each neighbour
+  // However it is shaped, an island stays inside an ellipse around the centre
+  // of the grid this much smaller than the grid, so that every island takes
+  // up about the same room; and it fills at least this share of that ellipse.
+  const ISLAND_REACH = { x: 0.93, y: 0.9 };
+  const ISLAND_FILL = 0.7;
 
   // Pointy-top hexagons on offset rows; odd rows sit half a step to the right.
   // `edge` names the two corners (see CORNERS) that face that neighbour.
@@ -30,6 +37,9 @@
     const angle = (60 * k + 30) * Math.PI / 180;
     return [Math.cos(angle), Math.sin(angle)];
   });
+  // Which entry of DIRS points at 0, 60, …, 300 degrees from a hexagon's centre.
+  const BY_ANGLE = [0, 4, 5, 1, 3, 2];
+  const toward = (angle) => BY_ANGLE[((Math.round(angle / SECTOR) % 6) + 6) % 6];
 
   /** Seedable random numbers, so maps and tests can be reproduced. */
   class RNG {
@@ -83,6 +93,222 @@
   }
 
   /**
+   * The island's outline, as a mask of land cells: one to three lobes, side by
+   * side or linked by a narrow neck, with arms reaching out into the sea, lakes
+   * hollowed out of the middle and bites taken out of the shore. An island
+   * that comes out too small is dealt again.
+   */
+  function shapeIsland(rng, grid) {
+    const { size, xy, nbr, neighboursOf, halfW, halfH } = grid;
+    const limit = { x: halfW * ISLAND_REACH.x, y: halfH * ISLAND_REACH.y };
+    const at = (cell) => [xy[cell * 2], xy[cell * 2 + 1]];
+    const inReach = ([x, y]) => Math.hypot((x - halfW) / limit.x, (y - halfH) / limit.y) < 1;
+    const least = Math.round(ISLAND_FILL * Math.PI * limit.x * limit.y / (1.5 * SQRT3));
+    const roll = () => rng.next() * TAU;
+
+    let land = new Uint8Array(size);
+    const arm = new Uint8Array(size);          // cells of arms and necks: too thin to spare a single one
+    const fill = (cell) => { land[cell] = 1; };
+    const widen = (cell) => { land[cell] = 1; arm[cell] = 1; };
+    const clear = (cell) => { if (!arm[cell]) land[cell] = 0; };
+
+    /** Sets or clears the cells of an ellipse with semi-axes (a, b), turned by `twist`, whose rim wobbles. */
+    const lobe = (x0, y0, a, b, twist, set) => {
+      const phases = [roll(), roll(), roll()];
+      const span = Math.max(a, b) * 1.25;
+      const cos = Math.cos(twist);
+      const sin = Math.sin(twist);
+      for (let cell = 0; cell < size; cell++) {
+        const x = xy[cell * 2] - x0;
+        const y = xy[cell * 2 + 1] - y0;
+        if (Math.abs(x) > span || Math.abs(y) > span) continue;
+        const u = (x * cos + y * sin) / a;
+        const v = (y * cos - x * sin) / b;
+        const theta = Math.atan2(v, u);
+        const rim = 1 + 0.16 * (0.45 * Math.sin(2 * theta + phases[0]) + 0.35 * Math.sin(3 * theta + phases[1]) + 0.2 * Math.sin(5 * theta + phases[2]));
+        if (Math.hypot(u, v) < rim && inReach(at(cell))) set(cell);
+      }
+    };
+
+    /** The cells within `width` of the line from `from` to `to`: a neck of land between two lobes. */
+    const neck = (from, to, width) => {
+      const dx = to[0] - from[0];
+      const dy = to[1] - from[1];
+      for (let cell = 0; cell < size; cell++) {
+        const x = xy[cell * 2] - from[0];
+        const y = xy[cell * 2 + 1] - from[1];
+        const along = Math.max(0, Math.min(1, (x * dx + y * dy) / (dx * dx + dy * dy)));
+        if (Math.hypot(x - along * dx, y - along * dy) < width && inReach(at(cell))) widen(cell);
+      }
+    };
+
+    /**
+     * Walks from `start` towards `angle`, turning now and then after the first
+     * `straight` steps, and visits each cell it comes to, `thickness` cells
+     * wide. It stops at the edge of the island's reach or at a cell that
+     * `enter` refuses.
+     */
+    const walk = (start, angle, length, thickness, enter, visit, straight) => {
+      let heading = angle;
+      let cell = start;
+      const side = rng.next() < 0.5 ? 1 : -1;          // a wide path keeps to one side of its line
+      for (let done = 0; done < length; done++) {
+        if (done >= straight && rng.next() < 0.4) heading += (rng.next() < 0.5 ? -1 : 1) * SECTOR * (0.4 + rng.next() * 0.6);
+        const k = toward(heading);
+        cell = nbr[cell * 6 + k];
+        if (cell < 0 || !inReach(at(cell)) || !enter(cell)) break;
+        visit(cell);
+        for (let wide = 1, edge = cell; wide < thickness; wide++) {
+          edge = nbr[edge * 6 + BY_ANGLE[(BY_ANGLE.indexOf(k) + side + 6) % 6]];
+          if (edge < 0 || !inReach(at(edge)) || !enter(edge)) break;
+          visit(edge);
+        }
+      }
+    };
+
+    /** Land cells with a neighbour that is sea. */
+    const shore = () => {
+      const out = [];
+      for (let cell = 0; cell < size; cell++) {
+        if (land[cell] && neighboursOf(cell).some((n) => !land[n])) out.push(cell);
+      }
+      return out;
+    };
+
+    /** How many cells each cell lies from the nearest sea cell. */
+    const depths = () => {
+      const depth = new Int16Array(size).fill(-1);
+      const queue = [];
+      for (let cell = 0; cell < size; cell++) {
+        if (!land[cell]) {
+          depth[cell] = 0;
+          queue.push(cell);
+        }
+      }
+      for (let q = 0; q < queue.length; q++) {
+        for (const n of neighboursOf(queue[q])) if (depth[n] < 0) {
+          depth[n] = depth[queue[q]] + 1;
+          queue.push(n);
+        }
+      }
+      return depth;
+    };
+
+    let best = null;
+    for (let attempt = 0; attempt < 12 && !(best && best.count >= least); attempt++) {
+      land.fill(0);
+      arm.fill(0);
+
+      // One to three lobes: a single broad one, overlapping ones, or two lying
+      // end to end with a neck of land between them. Each is placed by its
+      // offset from the middle of the grid, so the whole island stays centred.
+      const count = rng.next() < 0.34 ? 1 : rng.next() < 0.6 ? 2 : 3;
+      const linked = count === 2 && rng.next() < 0.5;
+      const short = limit.y * [0.95, 0.86, 0.78][count - 1];
+      const around = linked ? (rng.next() < 0.5 ? 0 : Math.PI) + (rng.next() - 0.5) * 0.7 : roll();
+      const spread = short * (count === 1 ? 0 : linked ? 1.25 + rng.next() * 0.15 : 0.55 + rng.next() * 0.25);
+      const pieces = [];
+      for (let i = 0; i < count; i++) {
+        const angle = i === 0 ? around : count === 2 ? around + Math.PI : around + Math.PI * [0, 0.6 + rng.next() * 0.4, 1.2 + rng.next() * 0.5][i];
+        const b = short * (0.85 + rng.next() * 0.3);
+        pieces.push({
+          x: Math.cos(angle) * spread,
+          y: Math.sin(angle) * spread,
+          a: b * (count === 1 ? 1.4 + rng.next() * 0.3 : 1.15 + rng.next() * 0.3),
+          b,
+          twist: (rng.next() - 0.5) * 0.6,
+        });
+      }
+
+      // Draw the lobes, growing them until they cover about the right amount
+      // of land: whatever the layout, an island is much the same size.
+      const aim = (linked ? 0.78 : 0.9) * Math.PI * limit.x * limit.y / (1.5 * SQRT3);
+      const necks = linked ? [pieces[0], pieces[1]] : null;
+      let grown = 1;
+      for (let pass = 0; pass < 4; pass++) {
+        land.fill(0);
+        arm.fill(0);
+        for (const piece of pieces) lobe(halfW + piece.x * grown, halfH + piece.y * grown, piece.a * grown, piece.b * grown, piece.twist, fill);
+        if (necks) neck([halfW + necks[0].x * grown, halfH + necks[0].y * grown], [halfW + necks[1].x * grown, halfH + necks[1].y * grown], 1 + rng.next() * 0.7);
+        const covered = land.reduce((total, value) => total + value, 0);
+        if (covered >= aim || grown >= 1.4) break;
+        grown = Math.min(grown * 1.35, grown * Math.sqrt(aim / covered));
+      }
+
+      // Arms reaching out from the shore: spits, peninsulas and sandbars. The
+      // first is always a long, thin one, so that every island has an appendix.
+      // An arm that is stopped at once is no more than a nub, and is undone.
+      for (let i = 0, n = 2 + rng.int(4); i < n; i++) {
+        const coast = shore();
+        if (!coast.length) break;
+        const from = rng.pick(coast);
+        const cell = rng.pick(neighboursOf(from).filter((c) => !land[c]));
+        const heading = Math.atan2(at(cell)[1] - at(from)[1], at(cell)[0] - at(from)[0]) + (rng.next() - 0.5) * 0.6;    // on out to sea
+        if (!inReach(at(cell))) continue;
+        const added = [];
+        const spit = (c) => { widen(c); added.push(c); };
+        spit(cell);
+        walk(cell, heading, i ? 3 + rng.int(7) : 5 + rng.int(6), i ? [1, 1, 2, 2, 3][rng.int(5)] : 1 + rng.int(2), (c) => !land[c], spit, 2);
+        if (added.length < 2) for (const c of added) {
+          land[c] = 0;
+          arm[c] = 0;
+        }
+      }
+
+      // Lakes in the middle of the land, with a rim of land left around each.
+      const depth = depths();
+      for (let i = 0, n = rng.next() < 0.3 ? 0 : 1 + rng.int(3); i < n; i++) {
+        const radius = Math.min(limit.y * 0.42, rng.next() < 0.25 ? 3.4 + rng.next() * 1.6 : 1.9 + rng.next() * 1.4);
+        const need = Math.ceil((radius + 1.9) / SQRT3) + 1;
+        const deep = [];
+        for (let cell = 0; cell < size; cell++) if (land[cell] && depth[cell] >= need) deep.push(cell);
+        if (!deep.length) continue;
+        const [x, y] = at(rng.pick(deep));
+        lobe(x, y, radius, radius * (0.85 + rng.next() * 0.3), roll(), clear);
+      }
+
+      // Bites out of the shore, some deep enough to curl the island around them.
+      for (let i = 0, n = rng.next() < 0.3 ? 0 : 1 + rng.int(2); i < n; i++) {
+        const coast = shore();
+        if (!coast.length) break;
+        const [x, y] = at(rng.pick(neighboursOf(rng.pick(coast)).filter((c) => !land[c])));
+        const radius = rng.next() < 0.25 ? 3.2 + rng.next() * 2 : 1.6 + rng.next() * 1.6;
+        lobe(x, y, radius, radius * (0.9 + rng.next() * 0.2), roll(), clear);
+      }
+
+      // Inlets: narrow arms of sea running in from the shore.
+      for (let i = 0, n = rng.next() < 0.4 ? 0 : 1 + (rng.next() < 0.35 ? 1 : 0); i < n; i++) {
+        const coast = shore().filter((cell) => !arm[cell]);
+        if (!coast.length) break;
+        const mouth = rng.pick(coast);
+        const outside = rng.pick(neighboursOf(mouth).filter((c) => !land[c]));
+        const heading = Math.atan2(at(mouth)[1] - at(outside)[1], at(mouth)[0] - at(outside)[0]);
+        let run = 0;                                // how far the land runs in that direction
+        for (let cell = mouth; cell >= 0 && land[cell] && !arm[cell]; cell = nbr[cell * 6 + toward(heading)]) run++;
+        if (run < 4) continue;
+        clear(mouth);
+        walk(mouth, heading, Math.floor(run * (0.35 + rng.next() * 0.3)), rng.next() < 0.5 ? 1 : 2, (c) => land[c] && !arm[c], clear, 1);
+      }
+
+      // Trim stray cells, never the tip of an arm, then keep only the largest landmass.
+      for (let pass = 0; pass < 2; pass++) {
+        const next = land.slice();
+        for (let cell = 0; cell < size; cell++) {
+          if (land[cell] && !arm[cell] && neighboursOf(cell).filter((n) => land[n]).length <= 1) next[cell] = 0;
+        }
+        land = next;
+      }
+      const cells = [];
+      for (let cell = 0; cell < size; cell++) if (land[cell]) cells.push(cell);
+      const mainland = connectedParts(cells, (cell) => neighboursOf(cell).filter((n) => land[n]))[0] || [];
+      land.fill(0);
+      for (const cell of mainland) land[cell] = 1;
+      if (!best || mainland.length > best.count) best = { land: land.slice(), count: mainland.length };
+    }
+    return best.land;
+  }
+
+  /**
    * Builds a random island of irregular territories on a hex grid.
    * Returns cell geometry plus `territories`: { id, cells, centre, neighbours }.
    */
@@ -117,45 +343,14 @@
       return out;
     };
 
-    // The island: a blob whose radius wobbles with the angle.
-    let land = new Uint8Array(size);
-    const phase = [rng.next() * 2 * Math.PI, rng.next() * 2 * Math.PI, rng.next() * 2 * Math.PI];
-    const halfW = SQRT3 * (cols - 0.5) / 2;
-    const halfH = 1.5 * (rows - 1) / 2;
-    for (let i = 0; i < size; i++) {
-      const u = (xy[i * 2] - halfW) / halfW;
-      const v = (xy[i * 2 + 1] - halfH) / halfH;
-      const theta = Math.atan2(v, u);
-      const shore = 0.88 + 0.06 * Math.sin(2 * theta + phase[0])
-        + 0.05 * Math.sin(3 * theta + phase[1]) + 0.04 * Math.sin(5 * theta + phase[2]);
-      land[i] = Math.hypot(u, v) < shore + (rng.next() - 0.5) * 0.03 ? 1 : 0;
-    }
-
-    // Trim stray cells, then keep only the largest landmass.
-    for (let pass = 0; pass < 2; pass++) {
-      const next = land.slice();
-      for (let i = 0; i < size; i++) {
-        if (land[i] && neighboursOf(i).filter((n) => land[n]).length <= 1) next[i] = 0;
-      }
-      land = next;
-    }
-    const reached = new Uint8Array(size);
-    let mainland = [];
-    for (let i = 0; i < size; i++) {
-      if (!land[i] || reached[i]) continue;
-      const body = [i];
-      reached[i] = 1;
-      for (let q = 0; q < body.length; q++) {
-        for (const n of neighboursOf(body[q])) if (land[n] && !reached[n]) {
-          reached[n] = 1;
-          body.push(n);
-        }
-      }
-      if (body.length > mainland.length) mainland = body;
-    }
-    land.fill(0);
-    const landCells = mainland.slice().sort((a, b) => a - b);
-    for (const i of landCells) land[i] = 1;
+    // The island.
+    const land = shapeIsland(rng, {
+      size, xy, nbr, neighboursOf,
+      halfW: SQRT3 * (cols - 0.5) / 2,
+      halfH: 1.5 * (rows - 1) / 2,
+    });
+    const landCells = [];
+    for (let i = 0; i < size; i++) if (land[i]) landCells.push(i);
 
     // Grow territories from random seeds, preferring cells that touch the
     // young territory twice so shapes stay compact.
@@ -493,7 +688,7 @@
 
   return {
     MAX_DICE, STOCK_MAX, MIN_PLAYERS, MAX_PLAYERS, MIN_TERRITORY,
-    MAP_COLS, MAP_ROWS, MAP_TERRITORIES, SQRT3, DIRS, CORNERS,
+    MAP_COLS, MAP_ROWS, MAP_TERRITORIES, SQRT3, DIRS, CORNERS, ISLAND_REACH,
     RNG, Game, generateMap, winProbability, connectedParts,
   };
 });

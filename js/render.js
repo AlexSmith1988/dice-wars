@@ -43,6 +43,7 @@
   const PACKS = [[[0, 0]], [[-1, 0], [1, 0]], [[-1, 0], [1, 0], [0, 0.5]], [[0, -0.5], [-1, 0], [1, 0], [0, 0.5]]];
   const PACK_WIDTH = 2 * (K + 1);      // in units of `a`, the half-width of one die
   const PACK_HEIGHT = K + 2;            // from the top corner of the far die to the bottom of the near one
+  const DIE_SPAN = 1.46;                // how many hexagon widths a pack of four spans on the board
 
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
@@ -305,10 +306,10 @@
       const room = Math.max(80, this.h - this.cover);   // the part of the board not hidden behind a menu
       const s = Math.max(2, Math.min((this.w - margin * 2) / boxW, (room - margin * 2) / boxH, 34));
       this.s = s;
-      // A pack of four is a little wider than the hexagon its tower stands on:
-      // territories hold several hexagons, so there is land to spare around it.
-      this.a = Math.max(2.6, s * SQRT3 * 1.22 / PACK_WIDTH);
-      this.font = Math.max(9, Math.min(12, s * 0.52));
+      // A pack of four is appreciably wider than the hexagon its tower stands
+      // on: territories hold several hexagons, so there is land to spare around it.
+      this.a = Math.max(3.1, s * SQRT3 * DIE_SPAN / PACK_WIDTH);
+      this.font = Math.max(9.5, Math.min(14, s * 0.62));
       // Below its hexagon a tower reaches further than above it, since its number
       // tag sits in front of the dice. `boxH` allots 1.5 * s either way, so the
       // island is raised by the difference to keep the tags on the board.
