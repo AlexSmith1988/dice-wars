@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dice Wars</title>
+  <meta name="description" content="Dice Wars: a turn-based strategy game of dice and territory. Capture the island by out-rolling your neighbours.">
+  <meta name="theme-color" content="#0a1a28">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <h1 class="brand"><span class="brand__die" aria-hidden="true"></span><span class="brand__text" data-i18n="title">Dice Wars</span></h1>
+      <p class="status" id="status" role="status"></p>
+      <div class="toolbar">
+        <button class="btn btn--primary" id="end-turn" type="button" data-i18n="endTurn" disabled>End turn</button>
+        <button class="btn" id="speed" type="button" aria-pressed="false" data-i18n-title="speed.title">Normal</button>
+        <button class="btn btn--icon" id="sound" type="button" aria-pressed="true">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.5 6h2.5L9 3v10L5 10H2.5z"/>
+            <path class="waves" d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4"/>
+            <path class="cross" d="M11 6.5l4 3M15 6.5l-4 3"/>
+          </svg>
+        </button>
+        <button class="btn" id="lang" type="button" data-i18n-title="lang.title">RU</button>
+        <button class="btn" id="menu" type="button" data-i18n="menu">Menu</button>
+      </div>
+    </header>
+
+    <main class="board">
+      <canvas id="board" aria-label="Map of the island"></canvas>
+    </main>
+
+    <aside class="players" id="players" data-i18n-aria="players" aria-label="Players"></aside>
+    <p class="hint" id="hint"></p>
+  </div>
+
+  <div class="overlay" id="menu-overlay" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+    <div class="panel">
+      <h2 class="panel__title" id="menu-title"><span class="brand__die" aria-hidden="true"></span><span data-i18n="title">Dice Wars</span></h2>
+      <p class="panel__lead" data-i18n="tagline">Take the island one dice roll at a time.</p>
+      <div class="field">
+        <span class="field__label" id="players-label" data-i18n="players">Players</span>
+        <div class="seg" id="players-choice" role="group" aria-labelledby="players-label"></div>
+      </div>
+      <div class="panel__actions">
+        <button class="btn btn--primary btn--big" id="start" type="button" data-i18n="start">Start game</button>
+        <button class="btn btn--big" id="resume" type="button" data-i18n="resume" hidden>Back to game</button>
+      </div>
+      <details class="rules">
+        <summary data-i18n="howToPlay">How to play</summary>
+        <ol>
+          <li data-i18n="rules.1">Each territory holds a stack of dice. Capture every territory to win.</li>
+          <li data-i18n="rules.2">On your turn, click one of your territories with 2 or more dice, then a neighbouring enemy territory. You can attack as often as you like.</li>
+          <li data-i18n="rules.3">Both sides roll one die each and add them up. If the attacker scores higher, the territory changes hands and all attacking dice but one move in. On a tie or a lower score, the defender keeps the territory. Either way, the attacking territory is left with one die.</li>
+          <li data-i18n="rules.4">A territory holds at most 8 dice. When you end your turn you get one new die per territory in your largest connected group, so keep your empire in one piece and split up your rivals.</li>
+          <li data-i18n="rules.5">New dice land on random territories. Dice that do not fit are kept in reserve for later turns, up to 64.</li>
+        </ol>
+      </details>
+    </div>
+  </div>
+
+  <div class="overlay" id="result-overlay" role="dialog" aria-modal="true" aria-labelledby="result-title" hidden>
+    <div class="panel">
+      <h2 class="panel__title" id="result-title"></h2>
+      <p class="panel__lead" id="result-note"></p>
+      <div class="panel__actions">
+        <button class="btn btn--primary btn--big" id="result-again" type="button" data-i18n="result.again">Play again</button>
+        <button class="btn btn--big" id="result-watch" type="button" data-i18n="result.watch" hidden>Watch the rest</button>
+        <button class="btn btn--big" id="result-menu" type="button" data-i18n="menu">Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/engine.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
