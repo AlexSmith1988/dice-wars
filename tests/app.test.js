@@ -153,25 +153,38 @@ function boot(options = {}) {
 
 const game = (app) => app.context.diceWars.app.game;
 
-/** Plays on until it is the human's turn, ending turns that have no attack worth making. */
+/** Starts games until the human gets a turn: a seven-player opening can, rarely, wipe the player out first. */
+function startIntoHumanTurn(app) {
+  for (let tries = 0; tries < 20; tries++) {
+    app.el(tries ? 'result-again' : 'start').dispatch('click');
+    app.runUntilIdle();
+    if (app.context.diceWars.app.phase === 'human') return;
+  }
+  assert.fail('never got a turn');
+}
+
+/** Plays on until it is the human's turn and an attack can be made by clicking both territories. */
 function humanTurnWithAttack(app) {
   for (let tries = 0; tries < 60; tries++) {
     app.runUntilIdle();
     const { context } = app;
     const state = context.diceWars;
     if (state.app.phase !== 'human') return null;             // knocked out before getting a turn
+    const at = (id) => {
+      const cell = game(app).territories[id].centre;
+      return { clientX: state.renderer.centres[cell * 2], clientY: state.renderer.centres[cell * 2 + 1] };
+    };
+    app.draw();
     for (const from of game(app).territoriesOf(game(app).current)) {
       if (game(app).dice[from] < 2) continue;
       const to = game(app).territories[from].neighbours.find((n) => game(app).canAttack(from, n));
       if (to == null) continue;
-      const at = (id) => {
-        const cell = game(app).territories[id].centre;
-        return { clientX: state.renderer.centres[cell * 2], clientY: state.renderer.centres[cell * 2 + 1] };
-      };
       const fromPoint = at(from);
-      app.draw();
-      if (state.renderer.territoryAt(fromPoint.clientX, fromPoint.clientY) !== from) continue;   // a tall stack covers it
-      return { from, to, fromPoint, toPoint: at(to) };
+      const toPoint = at(to);
+      // A taller stack next door can be drawn over the spot.
+      if (state.renderer.territoryAt(fromPoint.clientX, fromPoint.clientY) !== from) continue;
+      if (state.renderer.territoryAt(toPoint.clientX, toPoint.clientY) !== to) continue;
+      return { from, to, fromPoint, toPoint };
     }
     app.el('end-turn').dispatch('click');                      // nothing to attack: pass
   }
@@ -203,6 +216,26 @@ test('the interface follows the browser language and the toggle', () => {
   assert.equal(russian.el('lang').textContent, 'RU', 'the button offers the other language');
 });
 
+test('the start screen offers both languages, each named in its own words', () => {
+  const saved = new Map();
+  const app = boot();
+  const { diceWars } = app.context;
+  app.context.localStorage.setItem = (key, value) => saved.set(key, value);
+  const buttons = app.el('lang-choice').children;
+  const pressed = () => buttons.map((button) => button.getAttribute('aria-pressed'));
+  assert.deepEqual(buttons.map((button) => button.textContent), ['English', 'Русский']);
+  assert.deepEqual(pressed(), ['true', 'false']);
+
+  buttons[1].dispatch('click');
+  assert.equal(diceWars.DW.lang, 'ru');
+  assert.equal(app.context.document.title, 'Цифровая империя');
+  assert.deepEqual(pressed(), ['false', 'true']);
+  assert.equal(saved.get('dicewars:lang'), '"ru"');
+
+  app.el('lang').dispatch('click');                               // the top bar button stays in step
+  assert.deepEqual(pressed(), ['true', 'false']);
+});
+
 test('a whole game plays out to the result screen, then starts over', () => {
   const app = boot();
   const { diceWars } = app.context;
@@ -220,7 +253,6 @@ test('a whole game plays out to the result screen, then starts over', () => {
     }
     assert.ok(++rounds < 400, 'the game ends');
   }
-  assert.ok(game(app).turnCount > 7, 'several rounds were played');
   assert.equal(app.el('result-overlay').hidden, false);
   assert.ok(app.el('result-title').textContent.length > 0);
   if (!app.el('result-watch').hidden) {                       // knocked out: watch the rest
@@ -230,6 +262,7 @@ test('a whole game plays out to the result screen, then starts over', () => {
     app.runUntilIdle();
     assert.equal(diceWars.app.phase, 'over');
   }
+  assert.ok(game(app).turnCount > 7, 'several rounds were played');
   assert.equal(game(app).winner >= 0, true, 'a winner is declared');
   assert.equal(game(app).players.filter((p) => p.alive).length, 1);
 
@@ -237,13 +270,29 @@ test('a whole game plays out to the result screen, then starts over', () => {
   assert.equal(game(app).turnCount, 0, 'a fresh game begins');
   assert.equal(app.el('result-overlay').hidden, true);
   app.runUntilIdle();
-  assert.notEqual(diceWars.app.phase, 'over');
+  assert.ok(diceWars.app.phase === 'human' || game(app).turnCount > 0, 'and it is under way');   // even if the opening wiped the player out
+});
+
+test('Menu on the result screen leads back to the start screen', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  app.el('start').dispatch('click');
+  while (diceWars.app.phase !== 'over') {                         // pass every turn until the game sorts itself out
+    app.runUntilIdle();
+    if (diceWars.app.phase === 'human') app.el('end-turn').dispatch('click');
+  }
+  app.el('result-menu').dispatch('click');
+  assert.equal(diceWars.app.phase, 'menu');
+  assert.equal(app.el('menu-overlay').hidden, false);
+  assert.equal(app.el('result-overlay').hidden, true);
+  assert.equal(app.el('resume').hidden, true, 'there is no game to go back to');
+  assert.equal(game(app).turnCount, 0, 'a fresh island is dealt behind the start screen');
 });
 
 test('clicking the map selects a territory and fights its neighbour', () => {
   const app = boot();
   const { diceWars } = app.context;
-  app.el('start').dispatch('click');
+  startIntoHumanTurn(app);
   const plan = humanTurnWithAttack(app);
   assert.ok(plan, 'got a turn with something to attack');
   const board = app.el('board');
@@ -278,10 +327,8 @@ test('clicking the map selects a territory and fights its neighbour', () => {
 test('clicks that make no sense are refused without changing anything', () => {
   const app = boot();
   const { diceWars } = app.context;
-  app.el('start').dispatch('click');
-  app.runUntilIdle();
+  startIntoHumanTurn(app);
   const human = game(app).players.find((p) => p.isHuman).id;
-  assert.equal(diceWars.app.phase, 'human');
   const at = (id) => {
     const cell = game(app).territories[id].centre;
     return { clientX: diceWars.renderer.centres[cell * 2], clientY: diceWars.renderer.centres[cell * 2 + 1] };
@@ -295,12 +342,41 @@ test('clicks that make no sense are refused without changing anything', () => {
   assert.equal(diceWars.view.selected, -1);
 });
 
+test('switching language mid-game rewords whatever is on screen', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const t = diceWars.DW.t;
+  const colours = ['purple', 'orange', 'green', 'pink', 'blue', 'yellow', 'red', 'lime'];
+  startIntoHumanTurn(app);
+  const plan = humanTurnWithAttack(app);
+  assert.ok(plan, 'got a turn with something to attack');
+  const defender = game(app).owner[plan.to];
+  const board = app.el('board');
+  board.dispatch('pointerdown', plan.fromPoint);
+  board.dispatch('pointerdown', plan.toPoint);
+  assert.equal(diceWars.app.phase, 'battle');
+
+  app.el('lang').dispatch('click');                               // while the dice are still rolling
+  assert.equal(app.el('status').textContent, 'Вы атакуете: ' + t('color.' + colours[defender]));
+  assert.equal(diceWars.app.battle.labels.join('|'), 'Атака|Оборона');
+  assert.equal(diceWars.app.battle.verdict, diceWars.app.battle.success ? 'Территория захвачена!' : 'Оборона выстояла');
+  assert.equal(app.el('speed').textContent, 'Обычно', 'the rest of the controls follow');
+
+  app.runUntilIdle();
+  assert.equal(diceWars.app.phase, 'human');
+  assert.equal(app.el('status').textContent, 'Ваш ход: выберите свою территорию хотя бы с 2 кубиками.');
+
+  app.el('end-turn').dispatch('click');
+  assert.equal(diceWars.app.phase, 'supply');
+  const gain = app.el('status').textContent.split('+')[1];
+  app.el('lang').dispatch('click');                               // and back, during the reinforcements
+  assert.equal(app.el('status').textContent, 'You: +' + gain + ' in reinforcements');
+});
+
 test('the menu can be opened mid-game and play resumes where it left off', () => {
   const app = boot();
   const { diceWars } = app.context;
-  app.el('start').dispatch('click');
-  app.runUntilIdle();
-  assert.equal(diceWars.app.phase, 'human');
+  startIntoHumanTurn(app);
   const current = game(app).current;
   const territoryCount = game(app).territories.length;
 
@@ -311,7 +387,8 @@ test('the menu can be opened mid-game and play resumes where it left off', () =>
   assert.equal(diceWars.app.phase, 'menu');
   assert.equal(app.timers.size, 0, 'the game is paused');
   assert.equal(app.el('resume').hidden, false, 'the menu offers to go back');
-  assert.equal(game(app).territories.length, territoryCount, 'the same game is kept');  assert.equal(app.el('result-overlay').hidden, true);
+  assert.equal(game(app).territories.length, territoryCount, 'the same game is kept');
+  assert.equal(app.el('result-overlay').hidden, true);
 
   app.el('resume').dispatch('click');
   assert.equal(app.el('menu-overlay').hidden, true);

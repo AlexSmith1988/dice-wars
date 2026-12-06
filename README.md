@@ -24,7 +24,7 @@ Keyboard: **E** ends your turn, **Esc** deselects.
 
 - A new random island every game
 - 2 to 8 players: you against the classic computer opponent, which never attacks with fewer dice and gangs up on a runaway leader
-- English and Russian interface, following your browser language (toggle with the **RU / EN** button)
+- English and Russian interface, following your browser language (change it on the start screen or with the **RU / EN** button)
 - Sound effects synthesised in the browser, with a mute button
 - Normal and fast animation speed
 - Mouse and touch input, with a layout that adapts from phones to desktops

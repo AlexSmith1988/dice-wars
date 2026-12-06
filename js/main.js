@@ -66,9 +66,15 @@
     return app.game.players[id].isHuman ? t('you') : t('color.' + COLOR_KEYS[id]);
   }
 
+  /** `vars` may be a function, so a message that names a player can be shown again in another language. */
   function setStatus(key, vars) {
     app.status = { key, vars };
-    $('status').textContent = t(key, vars);
+    renderStatus();
+  }
+
+  function renderStatus() {
+    const { key, vars } = app.status;
+    $('status').textContent = t(key, typeof vars === 'function' ? vars() : vars);
     $('status').classList.remove('status--warn');
   }
 
@@ -80,7 +86,7 @@
     el.textContent = message;
     el.classList.add('status--warn');
     clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => setStatus(app.status.key, app.status.vars), 1600);
+    flashTimer = setTimeout(renderStatus, 1600);
   }
 
   function renderPlayers() {
@@ -153,6 +159,19 @@
     }
   }
 
+  // The start screen's language switch: each language is named in its own words.
+  const languageButtons = {};
+  for (const [code, name] of Object.entries({ en: 'English', ru: 'Русский' })) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn';
+    button.textContent = name;
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', () => setLanguage(code));
+    $('lang-choice').appendChild(button);
+    languageButtons[code] = button;
+  }
+
   function refreshControls() {
     $('speed').textContent = settings.fast ? t('speed.fast') : t('speed.normal');
     $('speed').setAttribute('aria-pressed', String(settings.fast));
@@ -160,7 +179,7 @@
     $('sound').title = settings.sound ? t('sound.on') : t('sound.off');
     $('sound').setAttribute('aria-label', settings.sound ? t('sound.on') : t('sound.off'));
     $('sound').setAttribute('aria-pressed', String(settings.sound));
-    $('hint').textContent = t('hint');
+    for (const code in languageButtons) languageButtons[code].setAttribute('aria-pressed', String(code === DW.lang));
     renderPlayerChoices();
   }
 
@@ -176,8 +195,15 @@
     if (app.game) {
       renderPlayers();
       updateHud();
-      setStatus(app.status.key, app.status.vars);
+      renderStatus();
+      if (app.battle) battleWords(app.battle);     // a roll may be on screen in the old language
     }
+  }
+
+  function setLanguage(code) {
+    DW.setLang(code);
+    write('lang', DW.lang);
+    applyLanguage();
   }
 
   function newGame() {
@@ -261,7 +287,7 @@
       sound.play('turn');
     } else {
       app.phase = 'ai';
-      setStatus('status.turn', { name: playerName(game.current) });
+      setStatus('status.turn', () => ({ name: playerName(game.current) }));
       later(aiMove, pace(450));
     }
     updateHud();
@@ -281,7 +307,7 @@
     view.targets = [];
     view.hover = -1;
     const info = game.startSupply();
-    setStatus('status.supply', { name: playerName(info.player), n: info.gain });
+    setStatus('status.supply', () => ({ name: playerName(info.player), n: info.gain }));
     updateHud();
     sound.play('supply');
     later(placeNext, pace(500));
@@ -301,12 +327,18 @@
     }
   }
 
+  /** The overlay's captions; called again if the language changes mid-roll. */
+  function battleWords(battle) {
+    battle.labels = [t('battle.attack'), t('battle.defend')];
+    battle.verdict = battle.success ? t('battle.won') : t('battle.held');
+  }
+
   /** "You attack Yellow", "Orange attacks you", or "Orange attacks Green". */
   function battleStatus(attacker, defender) {
     const human = humanPlayer().id;
-    if (attacker === human) return { key: 'status.battle.you', vars: { to: playerName(defender) } };
-    if (defender === human) return { key: 'status.battle.atYou', vars: { from: playerName(attacker) } };
-    return { key: 'status.battle', vars: { from: playerName(attacker), to: playerName(defender) } };
+    if (attacker === human) return { key: 'status.battle.you', vars: () => ({ to: playerName(defender) }) };
+    if (defender === human) return { key: 'status.battle.atYou', vars: () => ({ from: playerName(attacker) }) };
+    return { key: 'status.battle', vars: () => ({ from: playerName(attacker), to: playerName(defender) }) };
   }
 
   /** Rolls the dice in the overlay, then applies the result and carries on. */
@@ -321,9 +353,8 @@
     battle.defender = game.owner[to];
     battle.start = performance.now();
     battle.rollMs = pace(1000);
-    battle.labels = [t('battle.attack'), t('battle.defend')];
-    battle.verdict = battle.success ? t('battle.won') : t('battle.held');
     app.battle = battle;
+    battleWords(battle);
     view.focus = { from, to };
     const words = battleStatus(battle.attacker, battle.defender);
     setStatus(words.key, words.vars);
@@ -449,11 +480,7 @@
     write('sound', settings.sound);
     refreshControls();
   });
-  $('lang').addEventListener('click', () => {
-    DW.setLang(DW.lang === 'en' ? 'ru' : 'en');
-    write('lang', DW.lang);
-    applyLanguage();
-  });
+  $('lang').addEventListener('click', () => setLanguage(DW.lang === 'en' ? 'ru' : 'en'));
   $('result-again').addEventListener('click', startGame);
   $('result-menu').addEventListener('click', showMenu);
   $('result-watch').addEventListener('click', () => {

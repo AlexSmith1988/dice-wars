@@ -14,19 +14,17 @@
     <header class="topbar">
       <h1 class="brand"><span class="brand__die" aria-hidden="true"></span><span class="brand__text" data-i18n="title">Dice Wars</span></h1>
       <p class="status" id="status" role="status"></p>
-      <div class="toolbar">
-        <button class="btn btn--primary" id="end-turn" type="button" data-i18n="endTurn" disabled>End turn</button>
-        <button class="btn" id="speed" type="button" aria-pressed="false" data-i18n-title="speed.title">Normal</button>
-        <button class="btn btn--icon" id="sound" type="button" aria-pressed="true">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M2.5 6h2.5L9 3v10L5 10H2.5z"/>
-            <path class="waves" d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4"/>
-            <path class="cross" d="M11 6.5l4 3M15 6.5l-4 3"/>
-          </svg>
-        </button>
-        <button class="btn" id="lang" type="button" data-i18n-title="lang.title">RU</button>
-        <button class="btn" id="menu" type="button" data-i18n="menu">Menu</button>
-      </div>
+      <button class="btn btn--primary" id="end-turn" type="button" data-i18n="endTurn" disabled>End turn</button>
+      <button class="btn" id="speed" type="button" aria-pressed="false" data-i18n-title="speed.title">Normal</button>
+      <button class="btn btn--icon" id="sound" type="button" aria-pressed="true">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.5 6h2.5L9 3v10L5 10H2.5z"/>
+          <path class="waves" d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4"/>
+          <path class="cross" d="M11 6.5l4 3M15 6.5l-4 3"/>
+        </svg>
+      </button>
+      <button class="btn" id="lang" type="button" data-i18n-title="lang.title">RU</button>
+      <button class="btn" id="menu" type="button" data-i18n="menu">Menu</button>
     </header>
 
     <main class="board">
@@ -34,7 +32,7 @@
     </main>
 
     <aside class="players" id="players" data-i18n-aria="players" aria-label="Players"></aside>
-    <p class="hint" id="hint"></p>
+    <p class="hint" id="hint"><span data-i18n="hint">Click one of your territories, then a neighbouring enemy.</span> <span class="hint__keys" data-i18n="hint.keys">E ends your turn.</span></p>
   </div>
 
   <div class="overlay" id="menu-overlay" role="dialog" aria-modal="true" aria-labelledby="menu-title">
@@ -44,6 +42,10 @@
       <div class="field">
         <span class="field__label" id="players-label" data-i18n="players">Players</span>
         <div class="seg" id="players-choice" role="group" aria-labelledby="players-label"></div>
+      </div>
+      <div class="field">
+        <span class="field__label" id="lang-label" data-i18n="language">Language</span>
+        <div class="seg" id="lang-choice" role="group" aria-labelledby="lang-label"></div>
       </div>
       <div class="panel__actions">
         <button class="btn btn--primary btn--big" id="start" type="button" data-i18n="start">Start game</button>

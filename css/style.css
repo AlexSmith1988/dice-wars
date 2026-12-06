@@ -84,12 +84,7 @@ body {
 
 .status--warn { color: #ffb4a8; }
 
-.toolbar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-}
+.topbar > .btn { flex: none; }
 
 /* ---- board and players ---- */
 
@@ -209,21 +204,46 @@ body {
 }
 
 @media (max-width: 700px) {
-  .topbar { flex-wrap: wrap; row-gap: 6px; }
+  /* Two rows: the main action with the small buttons, then the status line with
+     the speed switch. The title steps aside; the start screen has it in full. */
+  .topbar { flex-wrap: wrap; gap: 6px; }
 
-  .brand__text { display: none; }
+  .brand { display: none; }
+
+  #end-turn { order: 1; }
+  #sound { order: 2; margin-left: auto; }
+  #lang { order: 3; }
+  #menu { order: 4; }
 
   .status {
-    order: 3;
-    flex: 1 0 100%;
+    order: 5;
+    flex: 1 1 200px;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;          /* always two lines, so the board never jumps */
+    min-height: calc(2 * 1.4 * 14px);
     margin: 0;
     white-space: normal;
     text-align: left;
   }
 
-  .toolbar { margin-left: auto; gap: 6px; }
+  #speed { order: 6; }
 
-  .btn { padding: 7px 10px; font-size: 14px; }
+  .btn { padding: 7px 9px; font-size: 14px; }
+}
+
+/* The smallest phones cannot fit the main action and the buttons on one row. */
+@media (max-width: 359px) {
+  #end-turn { flex: 1 0 100%; }
+  #speed { order: 2; }
+  #sound { order: 3; }
+  #lang { order: 4; }
+  #menu { order: 5; }
+  .status { order: 6; flex: 1 0 100%; }
+}
+
+@media (hover: none) {
+  .hint__keys { display: none; }    /* nothing to press E on */
 }
 
 /* ---- controls ---- */
