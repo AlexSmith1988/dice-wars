@@ -4,24 +4,28 @@ A browser remake of **Dice Wars**, the 2001 Flash game by Taro Ito (GAMEDESIGN),
 
 Play it at **https://alexsmith1988.github.io/dice-wars/**
 
-![The board](docs/board.png)
+![The board, the throw on show and the log](docs/board.png)
 
-Conquer an island one dice roll at a time. Every territory holds a stack of dice: attack your neighbours, out-roll them and take their land. Plain HTML, CSS and JavaScript, with no dependencies and no build step.
+Conquer an island one dice roll at a time. Every territory holds a pack of dice: attack your neighbours, out-roll them and take their land. Plain HTML, CSS and JavaScript, with no dependencies and no build step.
 
 ## How to play
 
 - Pick one of your territories with **2 or more dice**, then a neighbouring enemy territory. Attack as often as you like, then press **End turn**.
-- Both sides roll one die each and add them up. If the attacker scores **higher**, the territory changes hands and all attacking dice but one move in. On a tie or a lower score the defender keeps it. Either way, the attacking territory is left with one die.
+- Both sides roll all the dice on the two territories and add them up. If the attacker scores **higher**, the territory changes hands and all attacking dice but one move in. On a tie or a lower score the defender keeps it. Either way, the attacking territory is left with one die.
 - At the end of your turn you get **one die per territory in your largest connected group** (the first number on each player's chip), so keep your empire in one piece and split up your rivals'.
-- A territory holds at most **8 dice**. Dice that do not fit are kept in reserve, up to 64, and land on later turns.
+- A territory holds at most **8 dice**. Dice that do not fit are kept in reserve (the small **+N** on the chip), up to 64, and land on later turns.
 - A player with no territories is out. The last player standing wins.
 
 Keyboard: **E** ends your turn, **Esc** deselects.
 
-![A battle](docs/battle.png)
+![The dice roll in the side panel](docs/battle.png)
 
 ## Features
 
+- **Choose your island.** It is dealt on the start screen, in full view: press **Another island** until you like it, and **Start game** plays the one on show.
+- **Dice you can count.** Each territory shows its dice as small three-dimensional dice, in packs of up to four, with the number on a tag in front.
+- **No pop-ups.** A battle is rolled in the side panel: the dice on show in the middle, and a log of past throws underneath, newest first, with your own throws highlighted.
+- **Second chances.** The menu in mid-game offers to go back to the game, start the same island over, or deal another one.
 - A new random island every game
 - 2 to 8 players: you against the classic computer opponent, which never attacks with fewer dice and gangs up on a runaway leader
 - English and Russian interface, following your browser language (change it on the start screen or with the **RU / EN** button)
@@ -52,8 +56,8 @@ npm test
 | --- | --- |
 | `js/engine.js` | Rules and map generation, with no DOM access |
 | `js/ai.js` | The computer player |
-| `js/render.js` | Canvas drawing: island, dice, highlights and the battle overlay |
-| `js/main.js` | Game flow and interface wiring |
+| `js/render.js` | Canvas drawing: the island, the dice and the highlights |
+| `js/main.js` | Game flow and interface wiring: menu, throw panel, log |
 | `js/i18n.js`, `js/audio.js` | Interface text (English and Russian) and sound |
 | `tests/` | Test suite |
 

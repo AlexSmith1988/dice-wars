@@ -1,4 +1,4 @@
-/* Dice Wars — canvas drawing: the island, dice stacks, highlights and the battle overlay. */
+/* Dice Wars — canvas drawing: the island, the dice standing on it and the highlights. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'));
   else root.DW = Object.assign(root.DW || {}, factory(root.DW));
@@ -23,14 +23,26 @@
   const SKINS = COLORS.map((hex) => ({
     fill: hex,
     rim: mix(hex, -0.5),
-    face: mix(hex, 0.8),
-    side: mix(hex, -0.25),
-    pip: mix(hex, -0.6),
+    top: mix(hex, 0.82),            // the lit top face of a die
+    left: mix(hex, 0.42),
+    leftShade: mix(hex, 0.16),
+    right: mix(hex, -0.2),
+    rightShade: mix(hex, -0.46),
+    pip: mix(hex, -0.62),
     ink: (0.299 * channel(hex, 1) + 0.587 * channel(hex, 3) + 0.114 * channel(hex, 5)) / 255 > 0.6 ? '#14202b' : '#ffffff',
   }));
 
   // Pip positions for each die face on a 3x3 grid (0 = top left, 8 = bottom right).
   const PIPS = [[], [4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
+  // The values on the two side faces a viewer sees when a die shows `top` on top.
+  const SIDES = [null, [2, 3], [6, 3], [2, 6], [2, 1], [1, 3], [5, 3]];
+
+  // A pack of up to four dice set out on the ground. Each list is in drawing order,
+  // furthest first, as steps of (K * a, K * a / 2) along the two edges of the top face.
+  const K = 1.3;
+  const PACKS = [[[0, 0]], [[-1, 0], [1, 0]], [[-1, 0], [1, 0], [0, 0.5]], [[0, -0.5], [-1, 0], [1, 0], [0, 0.5]]];
+  const PACK_WIDTH = 2 * (K + 1);      // in units of `a`, the half-width of one die
+  const PACK_HEIGHT = K + 2;            // from the top corner of the far die to the bottom of the near one
 
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
@@ -42,23 +54,166 @@
     ctx.closePath();
   }
 
-  /** A die seen from slightly above: x and y are the top-left of its face. */
-  function drawDie(ctx, x, y, size, skin, face) {
-    const depth = size * 0.26;
-    roundRect(ctx, x, y, size, size + depth, size * 0.22);
-    ctx.fillStyle = skin.side;
+  const trace = (ctx, points) => {
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+    ctx.closePath();
+  };
+
+  /**
+   * Paints one die seen from above and in front, so that its top face and the two
+   * side faces towards the viewer all show, each with its own pips. (cx, cy) is
+   * the centre of the top face and `a` half the die's width.
+   */
+  function paintCube(ctx, cx, cy, a, skin, top) {
+    const h = a;                                     // a cube's side faces are as tall as half its width
+    const L = [cx - a, cy];
+    const B = [cx, cy - a / 2];
+    const R = [cx + a, cy];
+    const F = [cx, cy + a / 2];
+    const Fl = [cx, cy + a / 2 + h];
+    const Ll = [cx - a, cy + h];
+    const Rl = [cx + a, cy + h];
+    const sideFill = (from, to) => {
+      const gradient = ctx.createLinearGradient(0, cy, 0, cy + a / 2 + h);
+      gradient.addColorStop(0, from);
+      gradient.addColorStop(1, to);
+      return gradient;
+    };
+
+    trace(ctx, [L, F, Fl, Ll]);
+    ctx.fillStyle = sideFill(skin.left, skin.leftShade);
     ctx.fill();
-    roundRect(ctx, x, y, size, size, size * 0.22);
-    ctx.fillStyle = skin.face;
+    trace(ctx, [F, R, Rl, Fl]);
+    ctx.fillStyle = sideFill(skin.right, skin.rightShade);
     ctx.fill();
-    if (!face) return;
+    trace(ctx, [B, R, F, L]);
+    ctx.fillStyle = skin.top;
+    ctx.fill();
+
+    // Pips are circles lying on their face, so they draw as squashed ellipses.
     ctx.fillStyle = skin.pip;
-    const radius = size * 0.085;
-    for (const at of PIPS[face]) {
+    const r = a * 0.115;
+    const col = (i) => ((i % 3) - 1) * 0.27;
+    const row = (i) => (Math.floor(i / 3) - 1) * 0.27;
+    const sides = SIDES[top] || [0, 0];
+    for (const i of PIPS[top] || []) {
       ctx.beginPath();
-      ctx.arc(x + size * (0.5 + ((at % 3) - 1) * 0.25), y + size * (0.5 + (Math.floor(at / 3) - 1) * 0.25), radius, 0, Math.PI * 2);
+      ctx.ellipse(cx + (col(i) - row(i)) * a, cy + (col(i) + row(i)) * a / 2, r * 1.264, r * 0.632, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+    for (const i of PIPS[sides[0]] || []) {
+      const p = 0.5 + col(i);
+      ctx.beginPath();
+      ctx.ellipse(L[0] + p * a, L[1] + p * a / 2 + (0.5 + row(i)) * h, r * 1.203, r * 0.744, 58.3 * Math.PI / 180, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const i of PIPS[sides[1]] || []) {
+      const p = 0.5 + col(i);
+      ctx.beginPath();
+      ctx.ellipse(F[0] + p * a, F[1] - p * a / 2 + (0.5 + row(i)) * h, r * 1.203, r * 0.744, 121.7 * Math.PI / 180, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Edges: light where the top face meets the sky, dark where faces meet.
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(0.6, a * 0.07);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+    ctx.beginPath();
+    ctx.moveTo(L[0], L[1]);
+    ctx.lineTo(B[0], B[1]);
+    ctx.lineTo(R[0], R[1]);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.32)';
+    trace(ctx, [L, F, R]);
+    ctx.stroke();
+    trace(ctx, [L, F, Fl, Ll]);
+    ctx.stroke();
+    trace(ctx, [F, R, Rl, Fl]);
+    ctx.stroke();
+  }
+
+  const cubeCache = new Map();
+
+  /** Draws one die with its top face centred on (x, y). Dice are painted once and reused. */
+  function drawCube(ctx, x, y, a, skin, top, scale, art) {
+    const size = art || a;
+    const key = skin.fill + '|' + top + '|' + Math.round(size * 4) + '|' + scale;
+    let sprite = cubeCache.get(key);
+    if (!sprite) {
+      const px = Math.round(size * 4) / 4;
+      const side = px * 2 + 2;
+      sprite = document.createElement('canvas');
+      sprite.width = Math.ceil(side * scale);
+      sprite.height = Math.ceil(side * scale);
+      const paint = sprite.getContext('2d');
+      paint.scale(scale, scale);
+      paintCube(paint, px + 1, px / 2 + 1, px, skin, top);
+      cubeCache.set(key, sprite);
+    }
+    const side = a * 2 + 2;
+    ctx.drawImage(sprite, x - a - 1, y - a / 2 - 1, side, side);
+  }
+
+  /**
+   * Draws one to four dice as a pack on the ground around (cx, cy), the centre of
+   * the pack's footprint, lifting them by `rise` pixels. `faces` holds the value
+   * each die shows on top. Where each die was drawn is appended to `out`.
+   */
+  function drawPack(ctx, cx, cy, a, faces, skin, scale, rise = 0, art, out) {
+    const step = K * a;
+    const slots = PACKS[faces.length - 1];
+    for (let i = 0; i < slots.length; i++) {
+      const x = cx + slots[i][0] * step;
+      const y = cy + slots[i][1] * step - rise;
+      if (out) out.push([x, y, a]);
+      drawCube(ctx, x, y, a, skin, faces[i] || 0, scale, art);
+    }
+  }
+
+  /** Whether a point lies on a die whose top face is centred at (cx, cy): on that face or on the two below it. */
+  function onDie(px, py, cx, cy, a) {
+    const dx = Math.abs(px - cx);
+    if (dx > a) return false;
+    const dy = py - cy;
+    if (dx / a + Math.abs(dy) / (a / 2) <= 1) return true;        // top face
+    return dy >= (a - dx) / 2 && dy <= (a - dx) / 2 + a;          // the side faces towards the viewer
+  }
+
+  const tagCache = new Map();
+
+  /** How many dice a tower holds, on a dark tag with a rim in the owner's colour. */
+  function drawTag(ctx, x, y, text, rim, font, scale) {
+    const key = text + '|' + rim + '|' + font + '|' + scale;
+    let tag = tagCache.get(key);
+    if (!tag) {
+      const weight = '700 ' + font + 'px ' + FONT;
+      const probe = document.createElement('canvas').getContext('2d');
+      probe.font = weight;
+      const w = Math.ceil((probe.measureText(text).width || font * 0.6) + font * 0.8);
+      const h = Math.round(font * 1.2) + 3;
+      const sprite = document.createElement('canvas');
+      sprite.width = Math.ceil(w * scale);
+      sprite.height = Math.ceil(h * scale);
+      const paint = sprite.getContext('2d');
+      paint.scale(scale, scale);
+      roundRect(paint, 0.5, 0.5, w - 1, h - 1, (h - 1) / 2);
+      paint.fillStyle = 'rgba(6, 16, 26, 0.88)';
+      paint.fill();
+      paint.lineWidth = 1;
+      paint.strokeStyle = rim;
+      paint.stroke();
+      paint.fillStyle = '#ffffff';
+      paint.font = weight;
+      paint.textAlign = 'center';
+      paint.textBaseline = 'middle';
+      paint.fillText(text, w / 2, h / 2 + 0.5);
+      tag = { sprite, w, h };
+      tagCache.set(key, tag);
+    }
+    ctx.drawImage(tag.sprite, x - tag.w / 2, y, tag.w, tag.h);
+    return tag;
   }
 
   /** Rounds axial hexagon coordinates to the nearest cell. */
@@ -82,10 +237,15 @@
       this.ctx = canvas.getContext('2d');
       this.terrain = document.createElement('canvas');
       this.game = null;
-      this.stacks = [];            // where each dice stack was last drawn, for hit testing
+      this.stacks = [];            // where each dice tower was last drawn, for hit testing
       this.w = 0;
       this.h = 0;
       this.dpr = 1;
+      this.cover = 0;              // height hidden behind a menu sheet, for the island to keep clear of
+      this.covered = -1;
+      this.a = 6;                  // half the width of one die on this board
+      this.font = 11;              // size of the number tags
+      this.paintOrder = [];
     }
 
     setGame(game) {
@@ -93,6 +253,9 @@
       this.stacks.length = 0;     // cached hit boxes belonged to the old map
       this.landCells = [];
       for (let cell = 0; cell < game.map.size; cell++) if (game.map.land[cell]) this.landCells.push(cell);
+      // Towers further down the board are drawn later, so they overlap the ones behind them.
+      const cellOf = (territory) => territory.centre;
+      this.paintOrder = game.territories.slice().sort((p, q) => cellOf(p) - cellOf(q));
       this.w = 0;                  // force a relayout
       this.resize();
     }
@@ -106,11 +269,14 @@
       const rect = this.canvas.getBoundingClientRect();
       const w = Math.max(1, Math.round(rect.width));
       const h = Math.max(1, Math.round(rect.height));
-      const dpr = Math.min(3, window.devicePixelRatio || 1);
-      if (w === this.w && h === this.h && dpr === this.dpr) return;
+      // Even on a low-density screen the board is drawn at twice the resolution:
+      // the dice are small and their pips need it.
+      const dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
+      if (w === this.w && h === this.h && dpr === this.dpr && this.cover === this.covered) return;
       this.w = w;
       this.h = h;
       this.dpr = dpr;
+      this.covered = this.cover;
       for (const layer of [this.canvas, this.terrain]) {
         layer.width = Math.round(w * dpr);
         layer.height = Math.round(h * dpr);
@@ -135,15 +301,24 @@
       }
       const margin = Math.max(10, Math.min(this.w, this.h) * 0.04);
       const boxW = maxX - minX + SQRT3;                 // hexagon-size units
-      const boxH = maxY - minY + 2 + 4.6;               // extra head room for tall dice stacks
-      const s = Math.min((this.w - margin * 2) / boxW, (this.h - margin * 2) / boxH, 34);
+      const boxH = maxY - minY + 3;                     // room for two packs of dice and their number tags
+      const room = Math.max(80, this.h - this.cover);   // the part of the board not hidden behind a menu
+      const s = Math.max(2, Math.min((this.w - margin * 2) / boxW, (room - margin * 2) / boxH, 34));
       this.s = s;
+      // A pack of four is a little wider than the hexagon its tower stands on:
+      // territories hold several hexagons, so there is land to spare around it.
+      this.a = Math.max(2.6, s * SQRT3 * 1.22 / PACK_WIDTH);
+      this.font = Math.max(9, Math.min(12, s * 0.52));
+      // Below its hexagon a tower reaches further than above it, since its number
+      // tag sits in front of the dice. `boxH` allots 1.5 * s either way, so the
+      // island is raised by the difference to keep the tags on the board.
+      const below = 2.35 * this.a + 2 + Math.round(this.font * 1.2) + 3;
+      const sag = Math.max(0, below - 1.5 * s);
       this.centres = new Float64Array(map.size * 2);
       for (let cell = 0; cell < map.size; cell++) {
         this.centres[cell * 2] = this.w / 2 - s * (minX + maxX) / 2 + s * map.xy[cell * 2];
-        this.centres[cell * 2 + 1] = this.h / 2 - s * (minY + maxY) / 2 + s * map.xy[cell * 2 + 1];
+        this.centres[cell * 2 + 1] = (room - sag) / 2 - s * (minY + maxY) / 2 + s * map.xy[cell * 2 + 1];
       }
-      this.die = Math.max(7, Math.min(44, s * SQRT3 * 0.92));
       this.rim = Math.max(1.4, Math.min(3.4, s * 0.16));
       this.stacks.length = 0;     // everything moves when the scale changes
     }
@@ -259,53 +434,50 @@
       }
     }
 
-    drawStack(ctx, id, now, pops) {
+    /**
+     * One territory's dice: up to two packs of four, the second resting on the
+     * first, with the count on a tag in front. A freshly placed die pops in.
+     */
+    drawTower(ctx, territory, now, pops) {
       const { game } = this;
+      const id = territory.id;
       const count = game.dice[id];
-      const cell = game.territories[id].centre;
-      const x = this.centres[cell * 2];
-      const y = this.centres[cell * 2 + 1];
-      const full = this.die;
-      const step = full * 0.42;
-      const depth = full * 0.26;
-      let size = full;
+      const cell = territory.centre;
+      const base = this.a;
+      let a = base;
       const born = pops[id];
-      if (born != null) {                       // a freshly placed die pops in
+      if (born != null) {
         const age = (now - born) / 240;
-        if (age >= 0 && age < 1) size *= 1 + 0.28 * Math.sin(Math.PI * age);
+        if (age >= 0 && age < 1) a *= 1 + 0.3 * Math.sin(Math.PI * age);
       }
-      const height = (count - 1) * step + size + depth;
-      const bottom = y + height / 2;
+      const x = this.centres[cell * 2];
+      const y = this.centres[cell * 2 + 1] + base * 0.2;
       const skin = SKINS[game.owner[id]];
+      const shown = Math.min(6, count);
+      const ground = Math.min(4, count);
+      const upper = count - ground;
+      const scale = this.dpr;
+      const cubes = [];             // [x, y, half-width] of every die, for hit testing
+      drawPack(ctx, x, y, a, new Array(ground).fill(shown), skin, scale, 0, base, cubes);
+      if (upper) drawPack(ctx, x, y, a, new Array(upper).fill(shown), skin, scale, a, base, cubes);
 
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-      ctx.beginPath();
-      ctx.ellipse(x, bottom + size * 0.05, size * 0.64, size * 0.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      for (let i = 0; i < count; i++) {
-        drawDie(ctx, x - size / 2, bottom - depth - size - i * step, size, skin, i === count - 1 ? Math.min(6, count) : 0);
-      }
-
-      // When the dice get tiny, spell the count out.
-      if (size < 17) {
-        const radius = Math.max(6, size * 0.44);
-        const bx = x + size * 0.66;
-        const by = bottom - size * 0.14;
-        ctx.fillStyle = 'rgba(8, 18, 28, 0.9)';
-        ctx.beginPath();
-        ctx.arc(bx, by, radius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold ' + Math.round(radius * 1.35) + 'px ' + FONT;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(count, bx, by + 0.5);
-      }
-      this.stacks.push({ id, x: x - size / 2, y: bottom - height, w: size, h: height });
+      const front = y + (K / 2 + 1.5) * base;          // the bottom corner of the nearest die
+      const tag = drawTag(ctx, x, front + 2, String(count), skin.rim, this.font, scale);
+      const half = (K + 1) * a;
+      const top = y - (upper ? a : 0) - (K / 2 + 0.5) * a;
+      this.stacks.push({
+        id,
+        x: x - half,
+        y: top,
+        w: half * 2,
+        h: front + 2 + tag.h - top,
+        cubes,
+        tag: { x: x - tag.w / 2, y: front + 2, w: tag.w, h: tag.h },
+      });
     }
 
-    /** One frame: island, highlights, dice, and the battle overlay if there is one. */
-    draw(view, now, battle) {
+    /** One frame: island, highlights and dice. */
+    draw(view, now) {
       const ctx = this.ctx;
       const { game, w, h } = this;
       if (!game) return;
@@ -329,80 +501,20 @@
         this.outline(ctx, id, 'rgba(255,210,74,' + (0.65 + 0.35 * pulse).toFixed(3) + ')', this.rim * 1.8, [this.s * 0.4, this.s * 0.28]);
       }
 
-      for (const territory of game.territories) this.drawStack(ctx, territory.id, now, view.pops);
-      if (battle) this.drawBattle(ctx, battle, now);
+      for (const territory of this.paintOrder) this.drawTower(ctx, territory, now, view.pops);
     }
 
-    drawBattle(ctx, battle, now) {
-      const { w, h } = this;
-      // A frame's timestamp can be a touch earlier than the moment the battle
-      // started, so never let the clock run backwards.
-      const elapsed = Math.max(0, now - battle.start);
-      const progress = Math.min(1, elapsed / battle.rollMs);
-      const appear = Math.min(1, elapsed / 160);
-      ctx.fillStyle = 'rgba(4, 10, 17, ' + (0.74 * appear).toFixed(3) + ')';
-      ctx.fillRect(0, 0, w, h);
-
-      const pw = Math.min(620, w - 24);
-      const ph = Math.min(220, h - 24);
-      const px = (w - pw) / 2;
-      const py = (h - ph) / 2;
-      ctx.save();
-      ctx.globalAlpha = appear;
-      ctx.translate(0, (1 - appear) * 14);
-      roundRect(ctx, px, py, pw, ph, 18);
-      ctx.fillStyle = '#12232f';
-      ctx.fill();
-      ctx.strokeStyle = '#2a4a61';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      const die = Math.max(12, Math.min(46, (pw / 2 - 48) / 8, (ph - 122) / 1.26));
-      const step = die + 6;
-      const rowY = py + 36;
-      const sides = [
-        { rolls: battle.attackRolls, skin: SKINS[battle.attacker], total: battle.attackSum, cx: px + pw * 0.27 },
-        { rolls: battle.defendRolls, skin: SKINS[battle.defender], total: battle.defendSum, cx: px + pw * 0.73 },
-      ];
-      sides.forEach((side, i) => {
-        ctx.font = 'bold 13px ' + FONT;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'alphabetic';
-        ctx.fillStyle = side.skin.fill;
-        ctx.fillText(battle.labels[i], side.cx, py + 24);
-        const left = side.cx - (side.rolls.length * step - 6) / 2;
-        side.rolls.forEach((final, k) => {
-          const settle = 0.4 + 0.55 * (k + 1) / side.rolls.length;    // dice stop one after another
-          const spin = Math.floor(elapsed / 70);
-          const face = progress < settle ? 1 + ((k * 7 + spin * (3 + k)) % 6) : final;
-          drawDie(ctx, left + k * step, rowY, die, side.skin, face);
-        });
-        if (progress < 1) return;
-        const won = battle.success ? i === 0 : i === 1;
-        ctx.font = 'bold ' + Math.round(die * 0.95) + 'px ' + FONT;
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = won ? '#ffd24a' : '#dfe8ef';
-        ctx.fillText(side.total, side.cx, py + ph - 62);
-      });
-
-      if (progress >= 1) {
-        ctx.font = 'bold 17px ' + FONT;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = battle.success ? '#7be3a0' : '#ff9a8a';
-        ctx.fillText(battle.verdict, px + pw / 2, py + ph - 24);
-      }
-      ctx.restore();
-    }
-
-    /** Which territory (dice stack included) is under a point, in canvas pixels. */
+    /** Which territory (dice and number tag included) is under a point, in canvas pixels. */
     territoryAt(px, py) {
       const game = this.game;
       if (!game) return -1;
       const { map } = game;
       for (let i = this.stacks.length - 1; i >= 0; i--) {
-        const box = this.stacks[i];
-        if (px >= box.x && px <= box.x + box.w && py >= box.y && py <= box.y + box.h) return box.id;
+        const tower = this.stacks[i];                  // towers drawn later, so nearer, answer first
+        if (px < tower.x || px > tower.x + tower.w || py < tower.y || py > tower.y + tower.h) continue;
+        const tag = tower.tag;
+        if (px >= tag.x && px <= tag.x + tag.w && py >= tag.y && py <= tag.y + tag.h) return tower.id;
+        if (tower.cubes.some((die) => onDie(px, py, die[0], die[1], die[2]))) return tower.id;
       }
       const [q, r] = hexRound((SQRT3 / 3 * (px - this.centres[0]) - (py - this.centres[1]) / 3) / this.s, (2 / 3 * (py - this.centres[1])) / this.s);
       const col = q + (r - (r & 1)) / 2;
@@ -413,5 +525,5 @@
     }
   }
 
-  return { Renderer, SKINS, COLORS };
+  return { Renderer, SKINS, COLORS, drawPack, PACK_WIDTH, PACK_HEIGHT };
 });

@@ -11,6 +11,7 @@
     income: '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="3"/><path d="M8 5.5v5M5.5 8h5"/></svg>',
     land: '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l5.6 3.2v6.6L8 14.5l-5.6-3.2V4.7z"/></svg>',
   };
+  const LOG_MAX = 300;              // throws kept in the log
 
   const settings = { players: 7, fast: false, sound: true };
 
@@ -39,7 +40,18 @@
   const sound = new DW.Sound();
   const view = { hover: -1, selected: -1, targets: [], focus: null, pops: {} };
   // `run` numbers the current game: callbacks scheduled for an older run do nothing.
-  const app = { game: null, phase: 'menu', battle: null, status: { key: 'tagline' }, timers: new Set(), run: 0, spectating: false, paused: null };
+  const app = {
+    game: null,
+    phase: 'menu',
+    battle: null,                   // the throw being rolled, if any
+    lastThrow: null,                // the last settled throw, still on show in the side panel
+    log: [],
+    status: { key: 'tagline' },
+    timers: new Set(),
+    run: 0,
+    spectating: false,
+    paused: null,
+  };
   let chips = [];
 
   const humanPlayer = () => app.game.players.find((p) => p.isHuman);
@@ -47,6 +59,11 @@
   const hide = (el) => { el.hidden = true; };
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const pace = (ms) => (settings.fast || reduceMotion ? ms * 0.35 : ms);
+
+  const seed = () => (Date.now() ^ Math.floor(Math.random() * 0x100000000)) >>> 0;
+  /** A game on `map`, dealt from scratch for the chosen number of players. */
+  const deal = (map) => new DW.Game(map, { players: settings.players, rng: new DW.RNG(seed()), human: 0 });
+  const island = () => DW.generateMap(new DW.RNG(seed()));
 
   function later(fn, ms) {
     const run = app.run;
@@ -154,6 +171,7 @@
         settings.players = count;
         write('players', count);
         renderPlayerChoices();
+        if (app.phase === 'menu' && !app.paused) redeal();    // the island on show is dealt for the new number
       });
       box.appendChild(button);
     }
@@ -180,6 +198,7 @@
     $('sound').setAttribute('aria-label', settings.sound ? t('sound.on') : t('sound.off'));
     $('sound').setAttribute('aria-pressed', String(settings.sound));
     for (const code in languageButtons) languageButtons[code].setAttribute('aria-pressed', String(code === DW.lang));
+    $('start').textContent = t(app.paused ? 'restart' : 'start');
     renderPlayerChoices();
   }
 
@@ -196,7 +215,12 @@
       renderPlayers();
       updateHud();
       renderStatus();
-      if (app.battle) battleWords(app.battle);     // a roll may be on screen in the old language
+      renderLog();
+      const thrown = shownThrow();
+      if (thrown) {
+        battleWords(thrown);          // a roll may be on screen in the old language
+        renderThrow();
+      }
     }
   }
 
@@ -206,9 +230,175 @@
     applyLanguage();
   }
 
-  function newGame() {
-    const rng = new DW.RNG((Date.now() ^ Math.floor(Math.random() * 0x100000000)) >>> 0);
-    return new DW.Game(DW.generateMap(rng), { players: settings.players, rng, human: 0 });
+  // ---- the throw on show and the log ----
+
+  const throwPanel = {
+    box: $('throw'),
+    verdict: $('throw-verdict'),
+    sides: [$('throw-attack'), $('throw-defence')].map((el) => ({
+      el,
+      role: el.querySelector('.throw__role'),
+      who: el.querySelector('.throw__who'),
+      total: el.querySelector('.throw__total'),
+      dice: el.querySelector('.throw__dice'),
+    })),
+  };
+
+  /** While dice roll they are the throw on show; otherwise it is the last one that settled. */
+  const shownThrow = () => app.battle || app.lastThrow;
+
+  /** The panel's words: captions, totals and verdict. Run again when the language changes. */
+  function renderThrow() {
+    const battle = shownThrow();
+    throwPanel.box.classList.toggle('is-empty', !battle);
+    if (!battle) return;
+    const sides = [[0, battle.attacker, battle.attackSum, 'battle.attack'], [1, battle.defender, battle.defendSum, 'battle.defend']];
+    for (const [index, player, sum, key] of sides) {
+      const part = throwPanel.sides[index];
+      const won = battle.success === (index === 0);
+      part.role.textContent = t(key);
+      part.who.textContent = playerName(player);
+      part.el.style.setProperty('--color', DW.SKINS[player].fill);
+      part.total.textContent = battle.settled ? String(sum) : '';
+      part.total.classList.toggle('is-winner', battle.settled && won);
+    }
+    throwPanel.verdict.textContent = battle.settled ? battle.verdict : '';
+    throwPanel.verdict.classList.toggle('is-won', battle.settled && battle.success);
+    throwPanel.verdict.classList.toggle('is-lost', battle.settled && !battle.success);
+  }
+
+  // Two packs of four fit side by side, whether or not a throw needs them.
+  const diceSize = (width) => Math.min(16, (width - 8) / (DW.PACK_WIDTH * 2 + 1.6));
+
+  /** Gives a side's dice their height, so the panel keeps the same room before the first throw. */
+  function sizeDice(el) {
+    const width = el.clientWidth || 160;
+    const a = diceSize(width);
+    el.style.height = (DW.PACK_HEIGHT * a + 4) + 'px';
+    return { width, a };
+  }
+
+  function layoutThrow() {
+    for (const part of throwPanel.sides) sizeDice(part.dice);
+  }
+
+  /** Paints the dice on show: up to two packs of four a side, tumbling until they settle one after another. */
+  function drawThrow(now) {
+    const battle = shownThrow();
+    if (!battle) return;
+    const scale = renderer.dpr;
+    for (const [index, rolls, player] of [[0, battle.attackRolls, battle.attacker], [1, battle.defendRolls, battle.defender]]) {
+      const el = throwPanel.sides[index].dice;
+      const { width, a } = sizeDice(el);
+      const height = DW.PACK_HEIGHT * a + 4;
+      if (el.width !== Math.round(width * scale) || el.height !== Math.round(height * scale)) {
+        el.width = Math.round(width * scale);
+        el.height = Math.round(height * scale);
+      }
+      const ctx = el.getContext('2d');
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const packs = Math.ceil(rolls.length / 4);
+      const packWidth = DW.PACK_WIDTH * a;
+      const gap = 1.6 * a;
+      const left = (width - (packs * packWidth + (packs - 1) * gap)) / 2;
+      const elapsed = Math.max(0, now - battle.start);
+      const progress = Math.min(1, elapsed / battle.rollMs);
+      const spin = Math.floor(elapsed / 70);
+      const ground = 2 + (DW.PACK_HEIGHT / 2 - 0.5) * a;
+      for (let p = 0; p < packs; p++) {
+        const faces = rolls.slice(p * 4, p * 4 + 4).map((final, k) => {
+          const settle = 0.4 + 0.55 * (p * 4 + k + 1) / rolls.length;
+          return battle.settled || progress >= settle ? final : 1 + ((k * 7 + spin * (3 + k)) % 6);
+        });
+        DW.drawPack(ctx, left + packWidth / 2 + p * (packWidth + gap), ground, a, faces, DW.SKINS[player], scale);
+      }
+    }
+  }
+
+  const dot = (player) => '<i class="dot" style="--color:' + DW.SKINS[player].fill + '" aria-hidden="true"></i>';
+
+  /** The log, newest throw first, rebuilt from what has been remembered. */
+  function renderLog() {
+    const list = $('log-list');
+    const scrolled = list.scrollTop;
+    const me = app.game ? humanPlayer().id : -1;
+    list.innerHTML = '';
+    for (const entry of app.log) {
+      const item = document.createElement('li');
+      item.className = 'log__item' + (entry.attacker === me || entry.defender === me ? ' is-yours' : '');
+      item.innerHTML =
+        '<span class="log__who">' + dot(entry.attacker) + '<b class="log__from"></b>' +
+        '<span class="log__arrow" aria-hidden="true">→</span>' + dot(entry.defender) + '<b class="log__to"></b></span>' +
+        '<span class="log__score"><b class="log__attack"></b>:<b class="log__defend"></b></span>' +
+        '<span class="log__tail"></span>';
+      item.querySelector('.log__from').textContent = playerName(entry.attacker);
+      item.querySelector('.log__to').textContent = playerName(entry.defender);
+      item.querySelector('.log__attack').textContent = entry.attackSum;
+      item.querySelector('.log__attack').className = entry.success ? 'log__attack is-winner' : 'log__attack is-loser';
+      item.querySelector('.log__defend').textContent = entry.defendSum;
+      item.querySelector('.log__defend').className = entry.success ? 'log__defend is-loser' : 'log__defend is-winner';
+      const tail = item.querySelector('.log__tail');
+      tail.textContent = t('log.dice', { attack: entry.attack, defend: entry.defend }) + ' · ';
+      const word = document.createElement('b');
+      word.className = entry.success ? 'is-won' : 'is-lost';
+      word.textContent = t(entry.success ? 'log.taken' : 'log.held');
+      tail.appendChild(word);
+      list.appendChild(item);
+    }
+    $('log-empty').hidden = app.log.length > 0;
+    list.scrollTop = scrolled;
+  }
+
+  function rememberThrow(battle) {
+    app.log.unshift({
+      attacker: battle.attacker,
+      defender: battle.defender,
+      attack: battle.attackRolls.length,
+      defend: battle.defendRolls.length,
+      attackSum: battle.attackSum,
+      defendSum: battle.defendSum,
+      success: battle.success,
+    });
+    if (app.log.length > LOG_MAX) app.log.length = LOG_MAX;
+    renderLog();
+  }
+
+  /** A new game starts with an empty log and no throw on show. */
+  function clearTable() {
+    app.lastThrow = null;
+    app.log = [];
+    renderLog();
+    renderThrow();
+  }
+
+  // ---- the menu, the island on show and the game ----
+
+  /** On a phone the menu is a sheet across the lower board: how much of the board it hides. */
+  function hiddenBehindMenu() {
+    const panel = $('menu-panel').getBoundingClientRect();
+    const board = canvas.getBoundingClientRect();
+    const across = panel.left < board.left + board.width && panel.right > board.left;
+    const down = Math.min(panel.top + panel.height, board.top + board.height) - Math.max(panel.top, board.top);
+    return across && down > 0 ? Math.round(down) : 0;
+  }
+
+  /** Keeps the side panel, the start button and the board in step with the menu being open or not. */
+  function syncMenu() {
+    const open = !$('menu-overlay').hidden;
+    $('side').classList.toggle('is-menu', open);
+    $('app').classList.toggle('is-start', open && !app.paused);   // the start screen, as opposed to the pause menu
+    $('start').textContent = t(app.paused ? 'restart' : 'start');
+    // Only the start screen moves the island out from under the sheet, so that
+    // the island on show can be seen and rerolled. The pause sheet simply lies
+    // over the board: the game keeps its layout and nothing jumps on resuming.
+    const sheet = open ? hiddenBehindMenu() : 0;
+    renderer.cover = open && !app.paused ? sheet : 0;
+    // Over the board the menu is a dialog in its own right; beside it, it is just part of the page.
+    $('menu-overlay').setAttribute('aria-modal', String(sheet > 0));
+    renderer.resize();
+    layoutThrow();
   }
 
   function resetView() {
@@ -217,25 +407,18 @@
     view.targets = [];
     view.focus = null;
     view.pops = {};
-    app.battle = null;
+    app.battle = null;               // a roll cut short is dropped; the panel falls back to the last settled throw
   }
 
-  function startGame() {
-    app.run += 1;
-    cancelTimers();
-    hide($('menu-overlay'));
-    hide($('result-overlay'));
-    $('resume').hidden = true;
-    app.paused = null;
-    app.spectating = false;
-    resetView();
-    app.game = newGame();
+  /** Deals the island on show again, e.g. for another number of players. */
+  function redeal() {
+    app.game = deal(app.game.map);
     renderer.setGame(app.game);
     renderPlayers();
-    beginTurn();
+    updateHud();
   }
 
-  /** The start screen, with a fresh island to look at behind it. */
+  /** The start screen: a fresh island on the table to look at, and to reroll before playing. */
   function showMenu() {
     app.run += 1;
     cancelTimers();
@@ -246,11 +429,22 @@
     app.spectating = false;
     app.phase = 'menu';
     resetView();
-    app.game = newGame();
+    clearTable();
+    app.game = deal(island());
     renderer.setGame(app.game);
     renderPlayers();
     setStatus('tagline');
     updateHud();
+    syncMenu();
+  }
+
+  /** Another island on the start screen. The one on show is the one that gets played. */
+  function reroll() {
+    app.game = deal(island());
+    renderer.setGame(app.game);
+    renderPlayers();
+    updateHud();
+    sound.play('click');
   }
 
   /** Mid-game: the board stays as it is and the menu offers to resume. */
@@ -260,10 +454,12 @@
     app.paused = { supply: app.phase === 'supply' };
     app.phase = 'menu';
     resetView();
+    renderThrow();
     show($('menu-overlay'));
     $('resume').hidden = false;
     setStatus('tagline');
     updateHud();
+    syncMenu();
   }
 
   function resume() {
@@ -276,6 +472,26 @@
       app.game.endTurn();
     }
     beginTurn();
+    syncMenu();
+  }
+
+  function startGame() {
+    const restart = !!app.paused;                   // from the pause menu: the same island, from the start
+    const over = app.phase === 'over';              // from the result screen: a new island
+    app.run += 1;
+    cancelTimers();
+    hide($('menu-overlay'));
+    hide($('result-overlay'));
+    $('resume').hidden = true;
+    app.paused = null;
+    app.spectating = false;
+    resetView();
+    clearTable();
+    if (restart || over) app.game = deal(restart ? app.game.map : island());
+    renderer.setGame(app.game);
+    renderPlayers();
+    beginTurn();
+    syncMenu();
   }
 
   function beginTurn() {
@@ -327,7 +543,7 @@
     }
   }
 
-  /** The overlay's captions; called again if the language changes mid-roll. */
+  /** The throw panel's verdict; called again if the language changes while it is on show. */
   function battleWords(battle) {
     battle.labels = [t('battle.attack'), t('battle.defend')];
     battle.verdict = battle.success ? t('battle.won') : t('battle.held');
@@ -341,7 +557,7 @@
     return { key: 'status.battle', vars: () => ({ from: playerName(attacker), to: playerName(defender) }) };
   }
 
-  /** Rolls the dice in the overlay, then applies the result and carries on. */
+  /** Rolls the dice in the side panel, then applies the result and carries on. */
   function fight(from, to, next) {
     const game = app.game;
     app.phase = 'battle';
@@ -353,18 +569,24 @@
     battle.defender = game.owner[to];
     battle.start = performance.now();
     battle.rollMs = pace(1000);
+    battle.settled = false;
     app.battle = battle;
     battleWords(battle);
     view.focus = { from, to };
     const words = battleStatus(battle.attacker, battle.defender);
     setStatus(words.key, words.vars);
     updateHud();
+    renderThrow();
     sound.play('dice');
     later(() => {
       game.applyAttack(from, to, battle.attackRolls, battle.defendRolls);
+      battle.settled = true;           // no frame may have run to say so, if the tab was in the background
       sound.play(battle.success ? 'win' : 'lose');
       app.battle = null;
+      app.lastThrow = battle;
       view.focus = null;
+      rememberThrow(battle);
+      renderThrow();
       later(() => afterAction(next), pace(320));
     }, battle.rollMs + pace(650));
   }
@@ -467,8 +689,16 @@
 
   $('start').addEventListener('click', startGame);
   $('resume').addEventListener('click', resume);
+  $('reroll').addEventListener('click', () => {
+    if (app.phase !== 'menu') return;
+    if (app.paused) showMenu();                      // a different island means a different game
+    else reroll();
+  });
   $('end-turn').addEventListener('click', () => { if (app.phase === 'human') supply(); });
-  $('menu').addEventListener('click', () => { if (app.phase === 'over') showMenu(); else openMenu(); });
+  $('menu').addEventListener('click', () => {
+    if (app.phase === 'over') showMenu();
+    else if (app.phase !== 'menu') openMenu();
+  });
   $('speed').addEventListener('click', () => {
     settings.fast = !settings.fast;
     write('fast', settings.fast);
@@ -504,10 +734,25 @@
 
   new ResizeObserver(() => renderer.resize()).observe(canvas);
 
+  window.addEventListener('resize', () => {
+    syncMenu();                                     // the menu sheet may cover a different stretch of board
+    if (app.lastThrow) app.lastThrow.drawn = false; // and the dice on show need painting at the new size
+  });
+
   function frame(now) {
     requestAnimationFrame(frame);         // booked first, so a drawing error cannot stall the game
     for (const id in view.pops) if (now - view.pops[id] > 300) delete view.pops[id];
-    renderer.draw(view, now, app.battle);
+    renderer.draw(view, now);
+    const rolling = app.battle;
+    if (rolling && !rolling.settled && now - rolling.start >= rolling.rollMs) {
+      rolling.settled = true;             // the dice have stopped: the totals can go up
+      renderThrow();
+    }
+    const shown = shownThrow();
+    if (shown && (!shown.settled || !shown.drawn)) {
+      drawThrow(now);
+      shown.drawn = shown.settled;
+    }
   }
 
   // Exposed for tinkering from the browser console.

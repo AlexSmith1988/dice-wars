@@ -6,6 +6,16 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
+const COLOURS = ['purple', 'orange', 'green', 'pink', 'blue', 'yellow', 'red', 'lime'];
+const LOG_MAX = 300;              // throws the log keeps
+
+/** A box on the page, with the edges a real DOMRect also carries. */
+function rect(box) {
+  return { left: box.left, top: box.top, right: box.left + box.width, bottom: box.top + box.height, width: box.width, height: box.height };
+}
+
+/** A copy fit for strict comparison: game objects come from the page's realm, with prototypes of its own. */
+const plain = (value) => JSON.parse(JSON.stringify(value));
 
 /** A canvas 2D context that accepts any call, so drawing code can run headlessly. */
 function fakeContext() {
@@ -43,6 +53,7 @@ class FakeElement {
       contains: (name) => this.classes.has(name),
       toggle: (name, on) => (on ? this.classes.add(name) : this.classes.delete(name)),
     };
+    this.scrollTop = 0;
     this.text = '';
     this.found = new Map();
   }
@@ -68,7 +79,7 @@ class FakeElement {
     }
     return this.found.get(selector);
   }
-  getBoundingClientRect() { return { left: 0, top: 0, width: 1000, height: 700 }; }
+  getBoundingClientRect() { return this.rect || rect({ left: 0, top: 0, width: 1000, height: 700 }); }
   focus() {}
   getContext() { return this.context2d || (this.context2d = fakeContext()); }
 }
@@ -115,10 +126,16 @@ function boot(options = {}) {
     localStorage: { getItem: () => null, setItem() {} },
     matchMedia: () => ({ matches: false }),
     ResizeObserver: class { observe() {} },
+    addEventListener() {},
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
   const context = vm.createContext(sandbox);
+
+  // Where the board and the menu panel sit on the page: a desktop by default,
+  // with the menu in a column beside the board.
+  document.getElementById('board').rect = rect(options.board || { left: 0, top: 0, width: 1008, height: 720 });
+  document.getElementById('menu-panel').rect = rect(options.panel || { left: 1020, top: 0, width: 272, height: 720 });
 
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const scripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g), (match) => match[1]);
@@ -153,6 +170,57 @@ function boot(options = {}) {
 
 const game = (app) => app.context.diceWars.app.game;
 
+/** What the throw panel shows for each side: who, in what role, and their total once the dice have settled. */
+function captions(app) {
+  return ['attack', 'defence'].map((side) => {
+    const el = app.el('throw-' + side);
+    return {
+      role: el.querySelector('.throw__role').textContent,
+      who: el.querySelector('.throw__who').textContent,
+      total: el.querySelector('.throw__total').textContent,
+    };
+  });
+}
+
+/** What the log lists, top to bottom. */
+function logRows(app) {
+  return app.el('log-list').children.map((item) => {
+    const text = (selector) => item.querySelector(selector).textContent;
+    return {
+      yours: item.classList.contains('is-yours'),
+      from: text('.log__from'),
+      to: text('.log__to'),
+      attack: text('.log__attack'),
+      defend: text('.log__defend'),
+      tail: text('.log__tail'),
+      word: item.querySelector('.log__tail').children[0].textContent,
+    };
+  });
+}
+
+/** The log row for a remembered throw. You are player 0; the others are named after their colours. */
+function rowFor(entry, t) {
+  const name = (id) => (id === 0 ? t('you') : t('color.' + COLOURS[id]));
+  return {
+    yours: entry.attacker === 0 || entry.defender === 0,
+    from: name(entry.attacker),
+    to: name(entry.defender),
+    attack: String(entry.attackSum),
+    defend: String(entry.defendSum),
+    tail: t('log.dice', { attack: entry.attack, defend: entry.defend }) + ' · ',
+    word: t(entry.success ? 'log.taken' : 'log.held'),
+  };
+}
+
+/** Notes down every throw as it reaches the log, oldest first, to check the order the log lists them in. */
+function followLog(app) {
+  const log = app.context.diceWars.app.log;
+  const order = [];
+  const unshift = log.unshift;
+  log.unshift = function (entry) { order.push(entry); return unshift.call(this, entry); };
+  return order;
+}
+
 /** Starts games until the human gets a turn: a seven-player opening can, rarely, wipe the player out first. */
 function startIntoHumanTurn(app) {
   for (let tries = 0; tries < 20; tries++) {
@@ -163,13 +231,22 @@ function startIntoHumanTurn(app) {
   assert.fail('never got a turn');
 }
 
-/** Plays on until it is the human's turn and an attack can be made by clicking both territories. */
+/**
+ * Plays on until it is the human's turn and an attack can be made by clicking
+ * both territories. About once in a thousand games the player survives the
+ * opening with a single die, has nothing to attack with and is wiped out before
+ * the next turn: then another game is started and the search goes on.
+ */
 function humanTurnWithAttack(app) {
   for (let tries = 0; tries < 60; tries++) {
     app.runUntilIdle();
     const { context } = app;
     const state = context.diceWars;
-    if (state.app.phase !== 'human') return null;             // knocked out before getting a turn
+    if (state.app.phase === 'over') {
+      startIntoHumanTurn(app);                                   // knocked out: a new game, and carry on
+      continue;
+    }
+    assert.equal(state.app.phase, 'human', 'the game comes to rest on your turn');
     const at = (id) => {
       const cell = game(app).territories[id].centre;
       return { clientX: state.renderer.centres[cell * 2], clientY: state.renderer.centres[cell * 2 + 1] };
@@ -181,7 +258,7 @@ function humanTurnWithAttack(app) {
       if (to == null) continue;
       const fromPoint = at(from);
       const toPoint = at(to);
-      // A taller stack next door can be drawn over the spot.
+      // A taller tower next door can be drawn over the spot.
       if (state.renderer.territoryAt(fromPoint.clientX, fromPoint.clientY) !== from) continue;
       if (state.renderer.territoryAt(toPoint.clientX, toPoint.clientY) !== to) continue;
       return { from, to, fromPoint, toPoint };
@@ -191,11 +268,26 @@ function humanTurnWithAttack(app) {
   assert.fail('never got a usable turn');
 }
 
+/** Attacks a neighbour by clicking both territories and lets the dice roll and settle. */
+function throwOnce(app) {
+  const plan = humanTurnWithAttack(app);
+  const board = app.el('board');
+  board.dispatch('pointerdown', plan.fromPoint);
+  board.dispatch('pointerdown', plan.toPoint);
+  const battle = app.context.diceWars.app.battle;
+  app.runUntilIdle();
+  return { ...plan, battle };
+}
+
 test('the page boots to the menu', () => {
   const app = boot();
   const { diceWars } = app.context;
   assert.equal(diceWars.app.phase, 'menu');
   assert.equal(app.el('menu-overlay').hidden, false);
+  assert.equal(app.el('side').classList.contains('is-menu'), true, 'the menu stands in the side panel');
+  assert.equal(app.el('app').classList.contains('is-start'), true, 'it is the start screen, not a pause menu');
+  assert.equal(app.el('menu-overlay').getAttribute('aria-modal'), 'false', 'docked beside the board, it is no dialog over the page');
+  assert.equal(app.el('start').textContent, 'Start game');
   assert.equal(app.el('players-choice').children.length, 8 - 2 + 1, 'player count choices 2 to 8');
   assert.equal(app.el('players').children.length, 7 + 1, 'a chip per player plus the legend');
   assert.equal(game(app).players.length, 7, 'seven players by default');
@@ -242,6 +334,8 @@ test('a whole game plays out to the result screen, then starts over', () => {
   app.el('start').dispatch('click');
   assert.notEqual(diceWars.app.phase, 'menu');
   assert.equal(app.el('menu-overlay').hidden, true);
+  assert.equal(app.el('side').classList.contains('is-menu'), false, 'the side panel is back in play');
+  const order = followLog(app);                                   // every throw as it happens
 
   let rounds = 0;
   while (diceWars.app.phase !== 'over') {
@@ -266,9 +360,27 @@ test('a whole game plays out to the result screen, then starts over', () => {
   assert.equal(game(app).winner >= 0, true, 'a winner is declared');
   assert.equal(game(app).players.filter((p) => p.alive).length, 1);
 
+  // Every throw of the game is in the log, the last one right at the top,
+  // and no more of them than the log keeps.
+  const log = diceWars.app.log;
+  assert.ok(order.length >= game(app).players.length - 1, 'whoever was knocked out lost their last territory to a throw');
+  assert.equal(log.length, Math.min(LOG_MAX, order.length));
+  assert.deepEqual(plain(log), plain(order.slice(-LOG_MAX).reverse()), 'newest first');
+  for (const entry of log) {
+    assert.ok(entry.attack >= 1 && entry.attack <= 8 && entry.defend >= 1 && entry.defend <= 8, 'a territory holds 1 to 8 dice');
+    assert.ok(entry.attackSum >= entry.attack && entry.attackSum <= entry.attack * 6, 'the score is the sum of the dice');
+    assert.ok(entry.defendSum >= entry.defend && entry.defendSum <= entry.defend * 6);
+    assert.equal(entry.success, entry.attackSum > entry.defendSum, 'the attacker has to score higher');
+  }
+  assert.deepEqual(plain(logRows(app)), plain(log.map((entry) => rowFor(entry, diceWars.DW.t))));
+
+  const played = game(app).map;
   app.el('result-again').dispatch('click');
   assert.equal(game(app).turnCount, 0, 'a fresh game begins');
+  assert.notEqual(game(app).map, played, 'on a new island');
   assert.equal(app.el('result-overlay').hidden, true);
+  assert.equal(diceWars.app.log.length, 0, 'with an empty log');
+  assert.equal(app.el('throw').classList.contains('is-empty'), true, 'and nothing on show');
   app.runUntilIdle();
   assert.ok(diceWars.app.phase === 'human' || game(app).turnCount > 0, 'and it is under way');   // even if the opening wiped the player out
 });
@@ -286,7 +398,9 @@ test('Menu on the result screen leads back to the start screen', () => {
   assert.equal(app.el('menu-overlay').hidden, false);
   assert.equal(app.el('result-overlay').hidden, true);
   assert.equal(app.el('resume').hidden, true, 'there is no game to go back to');
+  assert.equal(app.el('start').textContent, 'Start game');
   assert.equal(game(app).turnCount, 0, 'a fresh island is dealt behind the start screen');
+  assert.equal(app.el('log-list').children.length, 0, 'and the log is cleared');
 });
 
 test('clicking the map selects a territory and fights its neighbour', () => {
@@ -294,7 +408,6 @@ test('clicking the map selects a territory and fights its neighbour', () => {
   const { diceWars } = app.context;
   startIntoHumanTurn(app);
   const plan = humanTurnWithAttack(app);
-  assert.ok(plan, 'got a turn with something to attack');
   const board = app.el('board');
   const before = { owner: game(app).owner[plan.to], dice: Array.from(game(app).dice) };
 
@@ -305,10 +418,10 @@ test('clicking the map selects a territory and fights its neighbour', () => {
 
   board.dispatch('pointerdown', plan.toPoint);
   assert.equal(diceWars.app.phase, 'battle');
-  assert.equal(app.el('status').textContent, 'You attack ' + app.context.diceWars.DW.t('color.' + ['purple', 'orange', 'green', 'pink', 'blue', 'yellow', 'red', 'lime'][before.owner]));
+  assert.equal(app.el('status').textContent, 'You attack ' + app.context.diceWars.DW.t('color.' + COLOURS[before.owner]));
   assert.equal(game(app).dice[plan.from], before.dice[plan.from], 'nothing changes until the dice settle');
   app.advance(400);
-  assert.doesNotThrow(() => app.draw(), 'the battle overlay paints mid-roll');
+  assert.doesNotThrow(() => app.draw(), 'the throw panel paints mid-roll');
   assert.doesNotThrow(() => app.draw(app.clock.now - 600), 'even with a frame stamped before the battle began');
   assert.ok(diceWars.app.battle, 'the battle is on screen');
   app.advance(1300);
@@ -322,6 +435,34 @@ test('clicking the map selects a territory and fights its neighbour', () => {
     ? game(app).dice[plan.to] === before.dice[plan.from] - 1
     : game(app).owner[plan.to] === before.owner && game(app).dice[plan.to] === before.dice[plan.to]);
   assert.notEqual(diceWars.app.phase, 'battle');
+});
+
+test('every die and number tag on the board answers with the territory it stands on', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  startIntoHumanTurn(app);
+  app.draw();
+  const { stacks } = diceWars.renderer;
+  // A tower drawn later lies in front; where it covers a point, that point is no longer the tower's own.
+  const coveredLater = (index, x, y) => stacks.slice(index + 1)
+    .some((other) => x >= other.x && x <= other.x + other.w && y >= other.y && y <= other.y + other.h);
+  let dice = 0;
+  let tags = 0;
+  for (const [index, tower] of stacks.entries()) {
+    for (const [x, y] of tower.cubes) {                           // the centre of each die's top face
+      if (coveredLater(index, x, y)) continue;
+      assert.equal(diceWars.renderer.territoryAt(x, y), tower.id, 'a visible die');
+      dice++;
+    }
+    const { tag } = tower;
+    const x = tag.x + tag.w / 2;
+    const y = tag.y + tag.h / 2;
+    if (coveredLater(index, x, y)) continue;
+    assert.equal(diceWars.renderer.territoryAt(x, y), tower.id, 'the number tag in front of it');
+    tags++;
+  }
+  assert.ok(dice >= game(app).territories.length, 'the dice of every territory are on the board');
+  assert.ok(tags >= game(app).territories.length / 2, 'and so are most of the tags');
 });
 
 test('clicks that make no sense are refused without changing anything', () => {
@@ -342,14 +483,104 @@ test('clicks that make no sense are refused without changing anything', () => {
   assert.equal(diceWars.view.selected, -1);
 });
 
+test('the dice roll in the side panel, and the settled throw goes into the log', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const t = diceWars.DW.t;
+  assert.equal(app.el('throw').classList.contains('is-empty'), true, 'nothing to show on the start screen');
+  assert.equal(app.el('log-empty').hidden, false, 'and the log is empty');
+  startIntoHumanTurn(app);
+  const plan = humanTurnWithAttack(app);
+  const board = app.el('board');
+  const panel = app.el('throw');
+  const log = diceWars.app.log;                                   // so far whatever the computer players have thrown
+  const before = Array.from(log);
+  const defender = game(app).owner[plan.to];
+  const strength = { attack: game(app).dice[plan.from], defend: game(app).dice[plan.to] };
+  const defenderName = t('color.' + COLOURS[defender]);
+
+  board.dispatch('pointerdown', plan.fromPoint);
+  board.dispatch('pointerdown', plan.toPoint);
+  assert.equal(panel.classList.contains('is-empty'), false, 'the throw takes the panel');
+  assert.deepEqual(captions(app), [
+    { role: 'Attack', who: 'You', total: '' },
+    { role: 'Defence', who: defenderName, total: '' },
+  ], 'who is throwing, but no totals while the dice are still rolling');
+  assert.equal(app.el('throw-verdict').textContent, '', 'and no verdict yet');
+  assert.equal(log.length, before.length, 'nothing is logged until the dice settle');
+  assert.doesNotThrow(() => app.draw(), 'the dice paint while they roll');
+
+  const battle = diceWars.app.battle;
+  assert.equal(battle.attackRolls.length, strength.attack, 'one die for every die in the attacking territory');
+  assert.equal(battle.defendRolls.length, strength.defend, 'and in the defending one');
+  app.runUntilIdle();                       // without a frame in between, as if the tab were in the background
+  assert.equal(diceWars.app.battle, null, 'the roll is over');
+  assert.equal(diceWars.app.lastThrow, battle, 'but its dice stay on show');
+  const total = (rolls) => rolls.reduce((sum, die) => sum + die, 0);
+  assert.equal(battle.attackSum, total(battle.attackRolls));
+  assert.equal(battle.defendSum, total(battle.defendRolls));
+  assert.equal(battle.success, battle.attackSum > battle.defendSum, 'the attacker needs the higher score: a tie goes to the defender');
+  assert.deepEqual(captions(app), [
+    { role: 'Attack', who: 'You', total: String(battle.attackSum) },
+    { role: 'Defence', who: defenderName, total: String(battle.defendSum) },
+  ], 'the totals go up once the dice have settled');
+  assert.equal(app.el('throw-verdict').textContent, battle.success ? 'Territory captured!' : 'The defence holds');
+  const entry = {
+    attacker: battle.attacker, defender,
+    attack: battle.attackRolls.length, defend: battle.defendRolls.length,
+    attackSum: battle.attackSum, defendSum: battle.defendSum, success: battle.success,
+  };
+  assert.deepEqual(plain(log[0]), entry, 'the throw is remembered: who, with how many dice, and the scores');
+  assert.equal(log.length, before.length + 1, 'at the top of the log, above the earlier throws');
+  assert.deepEqual(plain(log.slice(1)), plain(before));
+  assert.deepEqual(logRows(app)[0], rowFor(entry, t));
+  assert.equal(app.el('log-empty').hidden, true);
+
+  // The computer players throw in their turns. Whatever happened last is listed first.
+  const mine = log[0];
+  const order = followLog(app);
+  for (let turn = 0; turn < 30 && diceWars.app.phase === 'human' && order.length < 4; turn++) {
+    app.el('end-turn').dispatch('click');                       // pass
+    app.runUntilIdle();
+  }
+  assert.ok(order.length > 0, 'the computer players attack too');
+  const chronology = [...before].reverse().concat(mine, order);   // every throw of the game, oldest first
+  assert.deepEqual(plain(log), plain(chronology.slice(-LOG_MAX).reverse()), 'newest first');
+  assert.deepEqual(plain(logRows(app)), plain(log.map((thrown) => rowFor(thrown, t))));
+  assert.equal(app.el('log-list').children.length, log.length);
+});
+
+test('opening the menu in the middle of a roll drops that roll', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  startIntoHumanTurn(app);
+  const plan = humanTurnWithAttack(app);
+  const board = app.el('board');
+  const before = { owner: game(app).owner[plan.to], dice: Array.from(game(app).dice) };
+  const shown = diceWars.app.lastThrow;                          // what the panel showed before, if anything
+  const logged = diceWars.app.log.length;
+  board.dispatch('pointerdown', plan.fromPoint);
+  board.dispatch('pointerdown', plan.toPoint);
+  assert.ok(diceWars.app.battle, 'the dice are rolling');
+
+  app.el('menu').dispatch('click');
+  assert.equal(diceWars.app.battle, null, 'the roll is dropped');
+  assert.equal(diceWars.app.lastThrow, shown, 'and the panel shows what it showed before');
+  assert.equal(diceWars.app.log.length, logged, 'a roll that never settled is not logged');
+
+  app.el('resume').dispatch('click');
+  assert.equal(diceWars.app.phase, 'human', 'back on your turn');
+  assert.equal(game(app).dice[plan.from], before.dice[plan.from], 'the attack never happened');
+  assert.equal(game(app).owner[plan.to], before.owner);
+  assert.equal(game(app).dice[plan.to], before.dice[plan.to]);
+});
+
 test('switching language mid-game rewords whatever is on screen', () => {
   const app = boot();
   const { diceWars } = app.context;
   const t = diceWars.DW.t;
-  const colours = ['purple', 'orange', 'green', 'pink', 'blue', 'yellow', 'red', 'lime'];
   startIntoHumanTurn(app);
   const plan = humanTurnWithAttack(app);
-  assert.ok(plan, 'got a turn with something to attack');
   const defender = game(app).owner[plan.to];
   const board = app.el('board');
   board.dispatch('pointerdown', plan.fromPoint);
@@ -357,9 +588,13 @@ test('switching language mid-game rewords whatever is on screen', () => {
   assert.equal(diceWars.app.phase, 'battle');
 
   app.el('lang').dispatch('click');                               // while the dice are still rolling
-  assert.equal(app.el('status').textContent, 'Вы атакуете: ' + t('color.' + colours[defender]));
+  assert.equal(app.el('status').textContent, 'Вы атакуете: ' + t('color.' + COLOURS[defender]));
   assert.equal(diceWars.app.battle.labels.join('|'), 'Атака|Оборона');
   assert.equal(diceWars.app.battle.verdict, diceWars.app.battle.success ? 'Территория захвачена!' : 'Оборона выстояла');
+  assert.deepEqual(captions(app), [
+    { role: 'Атака', who: 'Вы', total: '' },
+    { role: 'Оборона', who: t('color.' + COLOURS[defender]), total: '' },
+  ], 'the throw panel follows');
   assert.equal(app.el('speed').textContent, 'Обычно', 'the rest of the controls follow');
 
   app.runUntilIdle();
@@ -371,6 +606,35 @@ test('switching language mid-game rewords whatever is on screen', () => {
   const gain = app.el('status').textContent.split('+')[1];
   app.el('lang').dispatch('click');                               // and back, during the reinforcements
   assert.equal(app.el('status').textContent, 'You: +' + gain + ' in reinforcements');
+});
+
+test('switching language rewords the settled throw and the log', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const t = diceWars.DW.t;
+  startIntoHumanTurn(app);
+  const thrown = throwOnce(app);
+  const { battle } = thrown;
+  const entry = diceWars.app.log[0];
+  const english = captions(app);
+  assert.deepEqual(english, [
+    { role: 'Attack', who: 'You', total: String(battle.attackSum) },
+    { role: 'Defence', who: t('color.' + COLOURS[battle.defender]), total: String(battle.defendSum) },
+  ]);
+  assert.equal(app.el('throw-verdict').textContent, battle.success ? 'Territory captured!' : 'The defence holds');
+
+  app.el('lang').dispatch('click');
+  const russian = captions(app);
+  assert.deepEqual(russian.map((side) => side.role), ['Атака', 'Оборона']);
+  assert.equal(russian[0].who, 'Вы');
+  assert.notEqual(russian[1].who, english[1].who, 'the defender is named in Russian');
+  assert.deepEqual(russian.map((side) => side.total), english.map((side) => side.total), 'the scores stay');
+  assert.equal(app.el('throw-verdict').textContent, battle.success ? 'Территория захвачена!' : 'Оборона выстояла');
+  const [row] = logRows(app);
+  assert.equal(row.from, 'Вы');
+  assert.equal(row.to, 'Фиолетовый|Оранжевый|Зелёный|Розовый|Синий|Жёлтый|Красный|Лаймовый'.split('|')[battle.defender]);
+  assert.equal(row.tail, 'Кубики: ' + entry.attack + ' против ' + entry.defend + ' · ');
+  assert.equal(row.word, battle.success ? 'взята' : 'выстояла');
 });
 
 test('the menu can be opened mid-game and play resumes where it left off', () => {
@@ -394,6 +658,55 @@ test('the menu can be opened mid-game and play resumes where it left off', () =>
   assert.equal(app.el('menu-overlay').hidden, true);
   assert.notEqual(game(app).current, current, 'the turn that was interrupted is finished');
   app.runUntilIdle();
+});
+
+test('the pause menu can start the same island over, or deal another one', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  startIntoHumanTurn(app);
+  const thrown = throwOnce(app);
+  const played = game(app);
+
+  app.el('menu').dispatch('click');
+  assert.equal(app.el('start').textContent, 'Start over', 'the main button now restarts the game');
+  assert.equal(app.el('resume').hidden, false);
+
+  app.el('start').dispatch('click');
+  assert.equal(game(app).map, played.map, 'on the same island');
+  assert.notEqual(game(app), played, 'dealt from scratch');
+  assert.equal(game(app).turnCount, 0);
+  assert.equal(diceWars.app.log.length, 0, 'with an empty log');
+  assert.equal(app.el('throw').classList.contains('is-empty'), true, 'and nothing on show');
+  assert.equal(app.el('menu-overlay').hidden, true);
+  assert.equal(app.el('resume').hidden, true, 'the earlier game is not to be gone back to');
+
+  app.el('menu').dispatch('click');
+  app.el('reroll').dispatch('click');
+  assert.equal(diceWars.app.phase, 'menu', 'another island means back to the start screen');
+  assert.equal(app.el('start').textContent, 'Start game');
+  assert.equal(app.el('resume').hidden, true);
+  assert.notEqual(game(app).map, played.map, 'a different island');
+  const fresh = game(app);
+  app.el('start').dispatch('click');
+  assert.equal(game(app), fresh, 'and it is this island that gets played');
+});
+
+test('the start screen deals another island until there is one you like', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const first = game(app);
+  app.el('reroll').dispatch('click');
+  const second = game(app);
+  assert.notEqual(second.map, first.map, 'a different island is dealt');
+  assert.equal(diceWars.app.phase, 'menu');
+  assert.equal(app.el('menu-overlay').hidden, false, 'still on the start screen');
+  assert.equal(app.timers.size, 0, 'with nothing running behind it');
+  assert.doesNotThrow(() => app.draw(), 'the new island paints');
+
+  app.el('start').dispatch('click');
+  assert.equal(game(app), second, 'the island on show is the one that gets played');
+  app.el('reroll').dispatch('click');
+  assert.equal(game(app), second, 'and it cannot be swapped once the game has begun');
 });
 
 test('settings buttons toggle and persist', () => {
@@ -420,9 +733,56 @@ test('settings buttons toggle and persist', () => {
 test('the player count can be chosen before the game', () => {
   const app = boot();
   const { diceWars } = app.context;
+  const map = game(app).map;
   const buttons = app.el('players-choice').children;
   buttons[0].dispatch('click');                                // "2"
   assert.equal(buttons[0].textContent, '2');
+  assert.equal(game(app).map, map, 'the island on show stays; it is dealt for the new number of players');
+  assert.equal(game(app).players.length, 2);
+  assert.equal(diceWars.app.phase, 'menu');
   app.el('start').dispatch('click');
   assert.equal(game(app).players.length, 2);
+});
+
+test('on a phone the island is laid out in the part of the board above the menu sheet', () => {
+  // A 390 by 620 board, with the start screen laid over its lower 300 pixels.
+  const app = boot({
+    board: { left: 0, top: 120, width: 390, height: 620 },
+    panel: { left: 0, top: 440, width: 390, height: 300 },
+  });
+  const { diceWars } = app.context;
+  const { renderer } = diceWars;
+  assert.equal(renderer.cover, 300, 'the sheet hides the lower 300 pixels of the board');
+  assert.equal(app.el('menu-overlay').getAttribute('aria-modal'), 'true', 'laid over the board, it is a dialog');
+  assert.equal(app.el('app').classList.contains('is-start'), true, 'and the start screen has the top bar\'s room to itself');
+  app.draw();
+  assert.equal(renderer.stacks.length, game(app).territories.length, 'every tower is drawn');
+  for (const tower of renderer.stacks) {
+    assert.ok(tower.x >= 0 && tower.x + tower.w <= 390, 'no dice are cut off at the sides');
+    assert.ok(tower.y >= 0, 'nor at the top');
+    assert.ok(tower.tag.y + tower.tag.h <= renderer.h - renderer.cover, 'and every number tag can be read above the sheet');
+  }
+  const small = renderer.s;
+  const middle = () => {                                         // where the island is centred, top to bottom
+    const ys = game(app).territories.map((territory) => renderer.centres[territory.centre * 2 + 1]);
+    return (Math.min(...ys) + Math.max(...ys)) / 2;
+  };
+  const raised = middle();
+
+  app.el('start').dispatch('click');
+  assert.equal(renderer.cover, 0, 'the sheet leaves with the start screen');
+  assert.ok(renderer.s >= small, 'and the island is never the smaller for it');
+  assert.ok(Math.abs(middle() - raised - 150) < 4, 'it drops back to the middle of the board, 300 pixels taller');
+  app.draw();
+  for (const tower of renderer.stacks) {
+    assert.ok(tower.x >= 0 && tower.x + tower.w <= 390);
+    assert.ok(tower.y >= 0 && tower.tag.y + tower.tag.h <= 620, 'nothing is cut off at the top or the bottom');
+  }
+  assert.equal(app.el('app').classList.contains('is-start'), false, 'the top bar is back');
+
+  app.el('menu').dispatch('click');                               // the pause menu is another matter
+  assert.equal(diceWars.app.phase, 'menu');
+  assert.equal(renderer.cover, 0, 'its sheet simply lies over the board: the island stays where it was');
+  assert.equal(app.el('menu-overlay').getAttribute('aria-modal'), 'true');
+  assert.equal(app.el('app').classList.contains('is-start'), false);
 });
