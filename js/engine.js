@@ -5,14 +5,18 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const MAX_DICE = 8;         // dice a territory can hold
+  const MAX_DICE = 12;        // dice a territory can hold
   const STOCK_MAX = 64;       // reinforcements a player can bank
   const MIN_PLAYERS = 2;
   const MAX_PLAYERS = 8;
-  const MIN_TERRITORY = 6;    // smaller regions are merged into a neighbour
+  const MIN_TERRITORY = 6;    // the usual fewest cells in a territory; less where the land has to go round
   const MAP_COLS = 28;
   const MAP_ROWS = 20;
+  // An island is cut into 27 territories unless another number is chosen, which
+  // may be anywhere from 15 to 40.
   const MAP_TERRITORIES = 27;
+  const MAP_MIN_TERRITORIES = 15;
+  const MAP_MAX_TERRITORIES = 40;
   const SQRT3 = Math.sqrt(3);
   const TAU = Math.PI * 2;
   const SECTOR = Math.PI / 3;               // the angle between a hexagon and each neighbour
@@ -309,14 +313,23 @@
   }
 
   /**
-   * Builds a random island of irregular territories on a hex grid.
+   * The fewest cells a territory may have when `cells` of land are cut into
+   * `wanted` territories: the usual minimum or, on a crowded island, less.
+   */
+  function leastCells(cells, wanted) {
+    return Math.max(3, Math.min(MIN_TERRITORY, Math.floor((cells / wanted) * 0.6)));
+  }
+
+  /**
+   * Builds a random island of irregular territories on a hex grid, cut into
+   * exactly `options.territories` of them.
    * Returns cell geometry plus `territories`: { id, cells, centre, neighbours }.
    */
   function generateMap(rng, options) {
     const o = options || {};
     const cols = o.cols || MAP_COLS;
     const rows = o.rows || MAP_ROWS;
-    const wanted = o.territories || MAP_TERRITORIES;
+    const wanted = Math.max(1, Math.floor(o.territories) || MAP_TERRITORIES);
     const size = cols * rows;
 
     const xy = new Float64Array(size * 2);
@@ -352,16 +365,18 @@
     const landCells = [];
     for (let i = 0; i < size; i++) if (land[i]) landCells.push(i);
 
-    // Grow territories from random seeds, preferring cells that touch the
-    // young territory twice so shapes stay compact.
+    // Cut the land into exactly `wanted` territories. First regions grow from
+    // random seeds, preferring cells that touch the young territory twice so
+    // shapes stay compact. None may be smaller than `fewest`: the usual
+    // minimum or, on a crowded island, as much as the land allows.
     const cellOwner = new Int16Array(size).fill(-1);
-    const regions = [];
+    const fewest = leastCells(landCells.length, wanted);
     const average = landCells.length / wanted;
-    const touches = (cell, id) => neighboursOf(cell).filter((n) => land[n] && cellOwner[n] === id).length;
+    const touches = (cell, owner) => neighboursOf(cell).filter((n) => land[n] && cellOwner[n] === owner).length;
+    let id = 0;
     for (const seed of rng.shuffle(landCells)) {
       if (cellOwner[seed] !== -1) continue;
-      const id = regions.length;
-      const target = Math.max(4, Math.round(average * (0.75 + rng.next() * 0.5)));
+      const target = Math.max(fewest, Math.round(average * (0.75 + rng.next() * 0.5)));
       const cells = [seed];
       cellOwner[seed] = id;
       const frontier = new Set();
@@ -379,7 +394,7 @@
         cells.push(cell);
         offer(cell);
       }
-      regions.push(cells);
+      id++;
     }
 
     // Smooth single-cell spurs over to whichever territory they mostly touch.
@@ -404,9 +419,18 @@
       }
     }
 
-    // Hand orphaned parts and undersized territories to the neighbour they
-    // share the longest border with.
-    const rehome = (cells) => {
+    // Orphaned parts and undersized territories go to the neighbour they share
+    // the longest border with.
+    const regionsOf = () => {
+      const groups = new Map();
+      for (const cell of landCells) {
+        const owner = cellOwner[cell];
+        if (!groups.has(owner)) groups.set(owner, []);
+        groups.get(owner).push(cell);
+      }
+      return groups;
+    };
+    const rehome = (cells, prefer) => {
       const self = cellOwner[cells[0]];
       const tally = new Map();
       for (const cell of cells) {
@@ -418,34 +442,91 @@
         }
       }
       let target = -1;
-      let best = 0;
-      for (const [other, count] of tally) if (count > best) {
-        target = other;
-        best = count;
+      let best = -Infinity;
+      for (const [other, border] of tally) {
+        const score = prefer ? prefer(other, border) : border;
+        if (score > best) {
+          target = other;
+          best = score;
+        }
       }
       if (target < 0) return false;
       for (const cell of cells) cellOwner[cell] = target;
       return true;
     };
     for (let guard = 0; guard < 200; guard++) {
-      const groups = new Map();
-      for (const cell of landCells) {
-        const id = cellOwner[cell];
-        if (!groups.has(id)) groups.set(id, []);
-        groups.get(id).push(cell);
-      }
       let changed = false;
-      for (const cells of groups.values()) {
+      for (const cells of regionsOf().values()) {
         const inside = new Set(cells);
         const parts = connectedParts(cells, (cell) => neighboursOf(cell).filter((n) => inside.has(n)));
         if (parts.length > 1) {
           for (const part of parts.slice(1)) rehome(part);
           changed = true;
-        } else if (cells.length < MIN_TERRITORY && rehome(cells)) {
+        } else if (cells.length < fewest && rehome(cells)) {
           changed = true;
         }
       }
       if (!changed) break;
+    }
+
+    // Then the count is made exact. Where there are too many territories, the
+    // smallest joins its smallest neighbour; where there are too few, the
+    // largest with room for two is cut in two.
+    const apart = (a, b) => Math.hypot(xy[a * 2] - xy[b * 2], xy[a * 2 + 1] - xy[b * 2 + 1]);
+    const inOnePiece = (cells) => {
+      const inside = new Set(cells);
+      return connectedParts(cells, (cell) => neighboursOf(cell).filter((n) => inside.has(n))).length === 1;
+    };
+    /** `size` cells cut off a territory from `start` outwards, each the one that touches the cut most. */
+    const carve = (cells, start, size) => {
+      const inside = new Set(cells);
+      const chunk = new Set([start]);
+      const frontier = new Set();
+      const offer = (cell) => {
+        for (const n of neighboursOf(cell)) if (inside.has(n) && !chunk.has(n)) frontier.add(n);
+      };
+      offer(start);
+      while (chunk.size < size && frontier.size) {
+        let best = 0;
+        for (const cell of frontier) best = Math.max(best, neighboursOf(cell).filter((n) => chunk.has(n)).length);
+        const pool = [];
+        for (const cell of frontier) if (neighboursOf(cell).filter((n) => chunk.has(n)).length === best) pool.push(cell);
+        const cell = rng.pick(pool);
+        frontier.delete(cell);
+        chunk.add(cell);
+        offer(cell);
+      }
+      return chunk;
+    };
+    const cutInTwo = (groups) => {
+      for (const cells of groups.slice().sort((a, b) => b.length - a.length)) {
+        if (cells.length < 2 * fewest) break;
+        const size = Math.min(cells.length - fewest, Math.max(fewest, Math.floor(cells.length / 2)));
+        for (let tries = 0; tries < 12; tries++) {
+          const far = rng.pick(cells);                       // the new territory starts as far from this cell as it can
+          const start = cells.reduce((furthest, cell) => (apart(cell, far) > apart(furthest, far) ? cell : furthest));
+          const chunk = carve(cells, start, size);
+          const rest = cells.filter((cell) => !chunk.has(cell));
+          if (inOnePiece(rest)) {
+            for (const cell of chunk) cellOwner[cell] = spare;   // any unused number: all are renumbered below
+            spare++;
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    let spare = size;
+    for (let guard = 0; guard < 200; guard++) {
+      const groups = Array.from(regionsOf().values());
+      if (groups.length === wanted) break;
+      if (groups.length > wanted) {
+        const sizes = new Map(groups.map((cells) => [cellOwner[cells[0]], cells.length]));
+        const smallest = groups.reduce((least, cells) => (cells.length < least.length ? cells : least));
+        if (!rehome(smallest, (other, border) => border - sizes.get(other) * 1000)) break;
+      } else if (!cutInTwo(groups)) {
+        break;
+      }
     }
 
     // Number the surviving territories and work out what borders what.
@@ -688,7 +769,7 @@
 
   return {
     MAX_DICE, STOCK_MAX, MIN_PLAYERS, MAX_PLAYERS, MIN_TERRITORY,
-    MAP_COLS, MAP_ROWS, MAP_TERRITORIES, SQRT3, DIRS, CORNERS, ISLAND_REACH,
-    RNG, Game, generateMap, winProbability, connectedParts,
+    MAP_COLS, MAP_ROWS, MAP_TERRITORIES, MAP_MIN_TERRITORIES, MAP_MAX_TERRITORIES, SQRT3, DIRS, CORNERS, ISLAND_REACH,
+    RNG, Game, generateMap, leastCells, winProbability, connectedParts,
   };
 });

@@ -24,6 +24,9 @@
       score: 'Score',
       'score.hint': '+1 for each territory you take, −1 for each one you lose. It carries over from game to game.',
       'score.result': 'Score: {change} this game, {total} in all',
+      islandSize: 'Island size',
+      'islandSize.hint': 'How many territories the island is cut into',
+      'territories.count': { one: '{n} territory', other: '{n} territories' },
       howToPlay: 'How to play',
       you: 'You',
       'color.purple': 'Purple',
@@ -70,10 +73,10 @@
       'result.turns': 'Turns played: {n}',
       'result.watch': 'Watch the rest',
       'result.again': 'Play again',
-      'rules.1': 'Each territory holds up to eight dice. Capture every territory to win.',
+      'rules.1': 'Each territory holds up to twelve dice. Capture every territory to win.',
       'rules.2': 'On your turn, click one of your territories with 2 or more dice, then a neighbouring enemy territory. You can attack as often as you like.',
       'rules.3': 'Both sides roll all the dice on their territory and add them up. If the attacker scores higher, the territory changes hands and all attacking dice but one move in. On a tie or a lower score, the defender keeps the territory. Either way, the attacking territory is left with one die.',
-      'rules.4': 'A territory holds at most 8 dice. When you end your turn you get one new die per territory in your largest connected group, so keep your empire in one piece and split up your rivals.',
+      'rules.4': 'A territory holds at most 12 dice. When you end your turn you get one new die per territory in your largest connected group, so keep your empire in one piece and split up your rivals.',
       'rules.5': 'New dice land on random territories. Dice that do not fit are kept in reserve for later turns, up to 64.',
       'rules.6': 'Your score goes up by 1 for every territory you take and down by 1 for every one you lose, and carries over from game to game.',
     },
@@ -98,6 +101,9 @@
       score: 'Счёт',
       'score.hint': '+1 за каждую взятую территорию, −1 за каждую потерянную. Счёт сохраняется между играми.',
       'score.result': 'Счёт: {change} за игру, всего {total}',
+      islandSize: 'Размер острова',
+      'islandSize.hint': 'На сколько территорий разделён остров',
+      'territories.count': { one: '{n} территория', few: '{n} территории', many: '{n} территорий' },
       howToPlay: 'Как играть',
       you: 'Вы',
       'color.purple': 'Фиолетовый',
@@ -144,10 +150,10 @@
       'result.turns': 'Ходов сыграно: {n}',
       'result.watch': 'Смотреть дальше',
       'result.again': 'Играть снова',
-      'rules.1': 'На каждой территории от 1 до 8 кубиков. Победит тот, кто захватит все территории.',
+      'rules.1': 'На каждой территории от 1 до 12 кубиков. Победит тот, кто захватит все территории.',
       'rules.2': 'В свой ход нажмите свою территорию, где 2 и больше кубиков, а затем соседнюю чужую. Атаковать можно сколько угодно раз.',
       'rules.3': 'Обе стороны бросают все кубики на своей территории и складывают очки. Если у атакующего больше, территория переходит к нему вместе со всеми кубиками, кроме одного. При ничьей или меньшем счёте защитник удерживает территорию. В любом случае на атаковавшей территории остаётся один кубик.',
-      'rules.4': 'На территории помещается не больше 8 кубиков. В конце хода вы получаете по одному кубику за каждую территорию в самой большой связанной группе, поэтому держите империю единой и разрывайте владения соперников.',
+      'rules.4': 'На территории помещается не больше 12 кубиков. В конце хода вы получаете по одному кубику за каждую территорию в самой большой связанной группе, поэтому держите империю единой и разрывайте владения соперников.',
       'rules.5': 'Новые кубики расставляются по случайным территориям. Не поместившиеся остаются в запасе до следующих ходов, максимум 64.',
       'rules.6': 'Счёт растёт на 1 за каждую взятую территорию и падает на 1 за каждую потерянную; он сохраняется от игры к игре.',
     },
@@ -155,9 +161,25 @@
 
   let lang = 'en';
 
-  /** Looks up `key` in the current language and fills in `{name}` placeholders. */
+  /** Which form of a counted word a number takes: one or other, and in Russian a few as well. */
+  function plural(code, n) {
+    if (code === 'ru') {
+      const ten = Math.abs(n) % 10;
+      const hundred = Math.abs(n) % 100;
+      if (ten === 1 && hundred !== 11) return 'one';
+      if (ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14)) return 'few';
+      return 'many';
+    }
+    return n === 1 ? 'one' : 'other';
+  }
+
+  /**
+   * Looks up `key` in the current language and fills in `{name}` placeholders.
+   * An entry that is an object holds the forms a counted word takes; the one for `vars.n` is used.
+   */
   function t(key, vars) {
     let text = STRINGS[lang][key] || STRINGS.en[key] || key;
+    if (text && typeof text === 'object') text = text[plural(lang, vars ? vars.n : 0)] || text.other || '';
     if (vars) {
       for (const name in vars) text = text.split('{' + name + '}').join(vars[name]);
     }

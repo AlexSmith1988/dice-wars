@@ -29,6 +29,7 @@
 
     <main class="board">
       <canvas id="board" aria-label="Map of the island"></canvas>
+      <p class="score" id="score-badge" data-i18n-title="score.hint"><span data-i18n="score">Score</span><b id="score-total">0</b></p>
     </main>
 
     <aside class="side" id="side">
@@ -59,10 +60,13 @@
         <div class="panel" id="menu-panel">
           <h2 class="panel__title" id="menu-title"><span class="brand__die" aria-hidden="true"></span><span data-i18n="title">Dice Wars</span></h2>
           <p class="panel__lead" data-i18n="tagline">Take the island one dice roll at a time.</p>
-          <p class="panel__score"><span data-i18n="score">Score</span><b id="score-total">0</b></p>
           <div class="field">
             <span class="field__label" id="players-label" data-i18n="players">Players</span>
             <div class="seg" id="players-choice" role="group" aria-labelledby="players-label"></div>
+          </div>
+          <div class="field">
+            <label class="field__label field__label--value" for="size"><span data-i18n="islandSize" data-i18n-title="islandSize.hint">Island size</span><b class="field__value" id="size-value">27 territories</b></label>
+            <input class="range" id="size" type="range" min="15" max="40" step="1" value="27">
           </div>
           <div class="field">
             <span class="field__label" id="lang-label" data-i18n="language">Language</span>
@@ -76,10 +80,10 @@
           <details class="rules">
             <summary data-i18n="howToPlay">How to play</summary>
             <ol>
-              <li data-i18n="rules.1">Each territory holds up to eight dice. Capture every territory to win.</li>
+              <li data-i18n="rules.1">Each territory holds up to twelve dice. Capture every territory to win.</li>
               <li data-i18n="rules.2">On your turn, click one of your territories with 2 or more dice, then a neighbouring enemy territory. You can attack as often as you like.</li>
-              <li data-i18n="rules.3">Both sides roll one die each and add them up. If the attacker scores higher, the territory changes hands and all attacking dice but one move in. On a tie or a lower score, the defender keeps the territory. Either way, the attacking territory is left with one die.</li>
-              <li data-i18n="rules.4">A territory holds at most 8 dice. When you end your turn you get one new die per territory in your largest connected group, so keep your empire in one piece and split up your rivals.</li>
+              <li data-i18n="rules.3">Both sides roll all the dice on their territory and add them up. If the attacker scores higher, the territory changes hands and all attacking dice but one move in. On a tie or a lower score, the defender keeps the territory. Either way, the attacking territory is left with one die.</li>
+              <li data-i18n="rules.4">A territory holds at most 12 dice. When you end your turn you get one new die per territory in your largest connected group, so keep your empire in one piece and split up your rivals.</li>
               <li data-i18n="rules.5">New dice land on random territories. Dice that do not fit are kept in reserve for later turns, up to 64.</li>
               <li data-i18n="rules.6">Your score goes up by 1 for every territory you take and down by 1 for every one you lose, and carries over from game to game.</li>
             </ol>

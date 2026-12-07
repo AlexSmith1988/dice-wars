@@ -61,7 +61,7 @@ class FakeElement {
   set className(value) { this.classes = new Set(String(value).split(/\s+/).filter(Boolean)); }
   get textContent() { return this.text; }
   set textContent(value) { this.text = String(value); this.children = []; }
-  set innerHTML(value) { this.children = []; this.text = ''; }
+  set innerHTML(value) { this.children = []; this.text = ''; this.markup = String(value); }
   get innerHTML() { return ''; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null; }
@@ -139,8 +139,14 @@ function boot(options = {}) {
 
   // Where the board and the menu panel sit on the page: a desktop by default,
   // with the menu in a column beside the board.
-  document.getElementById('board').rect = rect(options.board || { left: 0, top: 0, width: 1008, height: 720 });
+  const boardBox = options.board || { left: 0, top: 0, width: 1008, height: 720 };
+  document.getElementById('board').rect = rect(boardBox);
   document.getElementById('menu-panel').rect = rect(options.panel || { left: 1020, top: 0, width: 272, height: 720 });
+  if (options.score) {                                          // the score, laid out in the board's corner
+    const badge = document.getElementById('score-badge');
+    badge.offsetWidth = options.score.width;
+    badge.rect = rect({ left: 10, top: boardBox.top + 10, ...options.score });
+  }
 
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const scripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g), (match) => match[1]);
@@ -297,10 +303,20 @@ test('the page boots to the menu', () => {
   assert.equal(app.el('players-choice').children.length, 8 - 2 + 1, 'player count choices 2 to 8');
   assert.equal(app.el('players').children.length, 7 + 1, 'a chip per player plus the legend');
   assert.equal(game(app).players.length, 7, 'seven players by default');
-  assert.ok(game(app).territories.length >= 18);
+  assert.equal(game(app).territories.length, diceWars.DW.MAP_TERRITORIES, 'and an island cut into the usual number of territories');
   assert.doesNotThrow(() => app.draw(), 'the board paints');
   assert.equal(app.timers.size, 0, 'nothing runs behind the menu');
   assert.equal(app.context.document.title, 'Dice Wars');
+  // The score, in the board's corner, labelled and on show from the first moment.
+  const badge = app.el('score-badge');
+  assert.equal(badge.hidden, false);
+  assert.equal(app.el('score-total').textContent, '0');
+  assert.ok(!app.el('players').children[0].markup.includes('player__score'), 'and it is no longer on your chip');
+  // The island-size slider.
+  assert.equal(app.el('size').min, String(diceWars.DW.MAP_MIN_TERRITORIES));
+  assert.equal(app.el('size').max, String(diceWars.DW.MAP_MAX_TERRITORIES));
+  assert.equal(app.el('size').value, String(diceWars.DW.MAP_TERRITORIES));
+  assert.equal(app.el('size-value').textContent, '27 territories');
 });
 
 test('the interface follows the browser language and the toggle', () => {
@@ -373,7 +389,7 @@ test('a whole game plays out to the result screen, then starts over', () => {
   assert.equal(log.length, Math.min(LOG_MAX, order.length));
   assert.deepEqual(plain(log), plain(order.slice(-LOG_MAX).reverse()), 'newest first');
   for (const entry of log) {
-    assert.ok(entry.attack >= 1 && entry.attack <= 8 && entry.defend >= 1 && entry.defend <= 8, 'a territory holds 1 to 8 dice');
+    assert.ok(entry.attack >= 1 && entry.attack <= diceWars.DW.MAX_DICE && entry.defend >= 1 && entry.defend <= diceWars.DW.MAX_DICE, 'a territory holds 1 to 12 dice');
     assert.ok(entry.attackSum >= entry.attack && entry.attackSum <= entry.attack * 6, 'the score is the sum of the dice');
     assert.ok(entry.defendSum >= entry.defend && entry.defendSum <= entry.defend * 6);
     assert.equal(entry.success, entry.attackSum > entry.defendSum, 'the attacker has to score higher');
@@ -756,7 +772,8 @@ test('the score counts the territories you take and lose, and carries over to th
   const t = diceWars.DW.t;
   const sign = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + -n : '0');        // how a gain or a loss is written
   const total = () => app.el('score-total').textContent;
-  const mine = () => app.el('players').children[0].querySelector('.player__score b').textContent;
+  const badge = app.el('score-badge');
+  const onShow = () => assert.equal(badge.hidden, false, 'the score is on show');
   const state = diceWars.app;
   let before = 40;                                 // the score as the game began
   let taken = 0;                                   // territories you have captured in the game so far
@@ -785,14 +802,15 @@ test('the score counts the territories you take and lose, and carries over to th
       if (state.phase === 'human') app.el('end-turn').dispatch('click');   // you always pass
     }
   };
+  onShow();
   assert.equal(total(), '40', 'the start screen shows the score kept from earlier games');
 
   startIntoHumanTurn(app);
-  assert.equal(mine(), worth(), 'your chip shows the running score, the others\' attacks included');
+  onShow();
+  assert.equal(total(), worth(), 'the running score is shown, the others\' attacks included');
   const { battle } = throwOnce(app);                               // your first throw of the game
   assert.equal(taken, battle.success ? 1 : 0, 'a captured territory is worth a point, and a failed attack costs nothing');
   assert.equal(total(), worth());
-  assert.equal(mine(), worth());
   assert.equal(app.saved.get('dicewars:score'), kept, 'and the new score is kept for the next visit');
 
   for (let turn = 0; turn < 80 && state.phase === 'human' && !lost; turn++) {
@@ -800,16 +818,16 @@ test('the score counts the territories you take and lose, and carries over to th
     app.runUntilIdle();
   }
   assert.ok(lost > 0, 'the others have taken territories from you');
-  assert.equal(mine(), worth(), 'each territory lost costs a point');
+  assert.equal(total(), worth(), 'each territory lost costs a point');
 
   playOut();
+  onShow();
   const first = taken - lost;                                     // what this game was worth
   const stand = before + first;                                   // and the score it leaves behind
   assert.equal(app.el('result-score').textContent, t('score.result', { change: sign(first), total: String(stand) }), 'the result says what this game was worth');
 
   app.el('result-again').dispatch('click');
-  assert.equal(mine(), String(stand), 'a new game does not reset the score');
-  assert.equal(total(), String(stand));
+  assert.equal(total(), String(stand), 'a new game does not reset the score');
   playOut();
   const second = taken - lost;
   assert.equal(app.el('result-score').textContent, t('score.result', { change: sign(second), total: String(stand + second) }),
@@ -824,6 +842,28 @@ test('a score that cannot be made sense of counts as none', () => {
   assert.equal(boot({ stored: { 'dicewars:score': '-7' } }).el('score-total').textContent, '−7', 'a score may be below zero');
   assert.equal(boot({ stored: { 'dicewars:score': '12.9' } }).el('score-total').textContent, '12', 'whole points only');
   assert.equal(boot().saved.has('dicewars:score'), false, 'nothing is stored until there is a score to store');
+});
+
+test('under a sheet or a dialog the score stands aside for it', () => {
+  // On a phone it then moves to the screen's corner, which the overlays keep clear; the class says when.
+  const app = boot();
+  const { diceWars } = app.context;
+  const aside = () => app.el('app').classList.contains('is-dialog');
+  assert.equal(aside(), true, 'on the start screen');
+  startIntoHumanTurn(app);
+  assert.equal(aside(), false, 'in play the score keeps the board\'s corner');
+  app.el('menu').dispatch('click');
+  assert.equal(aside(), true, 'under the pause menu');
+  app.el('resume').dispatch('click');
+  assert.equal(aside(), false, 'and back again');
+  for (let rounds = 0; diceWars.app.phase !== 'over'; rounds++) {
+    assert.ok(rounds < 400, 'the game ends');
+    app.runUntilIdle();
+    if (diceWars.app.phase === 'human') app.el('end-turn').dispatch('click');
+  }
+  assert.equal(aside(), true, 'under the result');
+  app.el('result-again').dispatch('click');
+  assert.equal(aside(), false, 'and back to play');
 });
 
 test('on a phone the island is laid out in the part of the board above the menu sheet', () => {
@@ -867,4 +907,188 @@ test('on a phone the island is laid out in the part of the board above the menu 
   assert.equal(renderer.cover, 0, 'its sheet simply lies over the board: the island stays where it was');
   assert.equal(app.el('menu-overlay').getAttribute('aria-modal'), 'true');
   assert.equal(app.el('app').classList.contains('is-start'), false);
+});
+
+test('the island-size slider chooses how many territories an island is cut into', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const pick = (count) => { app.el('size').value = String(count); app.el('size').dispatch('input'); };
+  assert.equal(game(app).territories.length, 27, 'the usual island by default');
+  for (const count of [40, 15, 33]) {
+    const before = game(app);
+    pick(count);
+    assert.equal(game(app).territories.length, count, `${count} territories`);
+    assert.notEqual(game(app), before, 'another island is dealt');
+    assert.equal(app.el('size-value').textContent, `${count} territories`);
+    assert.equal(app.el('size').getAttribute('aria-valuetext'), `${count} territories`);
+    assert.equal(diceWars.app.phase, 'menu', 'still on the start screen');
+    assert.equal(app.saved.get('dicewars:territories'), String(count), 'and the choice is remembered');
+    assert.doesNotThrow(() => app.draw(), 'the board paints');
+  }
+
+  pick(40);
+  app.el('reroll').dispatch('click');
+  assert.equal(game(app).territories.length, 40, 'Another island keeps to the size');
+  app.el('start').dispatch('click');
+  assert.equal(game(app).territories.length, 40, 'and so does the game that starts');
+  for (let rounds = 0; diceWars.app.phase !== 'human' && diceWars.app.phase !== 'over'; rounds++) {
+    assert.ok(rounds < 400, 'the game on forty territories gets going');
+    app.runUntilIdle();
+  }
+  assert.equal(game(app).territories.length, 40);
+});
+
+test('the island size chosen is kept for the next visit', () => {
+  const again = boot({ stored: { 'dicewars:territories': '34' } });
+  assert.equal(game(again).territories.length, 34);
+  assert.equal(again.el('size').value, '34');
+  assert.equal(again.el('size-value').textContent, '34 territories');
+  for (const [kept, count] of [['100', 40], ['3', 15], ['12.9', 15], ['"big"', 27], ['null', 27]]) {
+    const app = boot({ stored: { 'dicewars:territories': kept } });
+    assert.equal(game(app).territories.length, count, kept);
+  }
+});
+
+test('the slider counts territories in proper Russian', () => {
+  const app = boot({ language: 'ru-RU' });
+  for (const [count, words] of [[15, '15 территорий'], [21, '21 территория'], [22, '22 территории'], [25, '25 территорий'], [31, '31 территория'], [34, '34 территории'], [40, '40 территорий']]) {
+    app.el('size').value = String(count);
+    app.el('size').dispatch('input');
+    assert.equal(app.el('size-value').textContent, words);
+  }
+  assert.equal(app.el('size').getAttribute('aria-valuetext'), '40 территорий');
+});
+
+
+test("the island keeps clear of the score in the board's corner", () => {
+  const score = { width: 96, height: 34 };                            // the score's size, in the board's top-left corner
+  /** Puts a known island on the board of a booted page and paints it. */
+  const lay = (app, seed) => {
+    const { diceWars } = app.context;
+    diceWars.app.game = new diceWars.DW.Game(diceWars.DW.generateMap(new diceWars.DW.RNG(seed)), { players: 7, rng: new diceWars.DW.RNG(seed), human: 0 });
+    diceWars.renderer.setGame(diceWars.app.game);
+    app.draw();
+    return diceWars.renderer;
+  };
+  const clearOfScore = (renderer) => {
+    const box = renderer.keepClear;
+    for (const tower of renderer.stacks) {                           // dice and number tag included
+      const apart = tower.y >= box.bottom || tower.y + tower.h <= box.top || tower.x + tower.w <= box.left || tower.x >= box.right;
+      assert.ok(apart, `tower ${tower.id} lies under the score`);
+    }
+    const { s } = renderer;
+    for (const cell of renderer.landCells) {                         // and so does no land
+      const x = renderer.centres[cell * 2];
+      const y = renderer.centres[cell * 2 + 1];
+      const apart = x + s * 0.87 <= box.left || x - s * 0.87 >= box.right || y + s <= box.top || y - s >= box.bottom;
+      assert.ok(apart, `cell ${cell} lies under the score (at ${x},${y}; scale ${s})`);
+    }
+  };
+
+  // On a desktop the score sits in sea the island never reaches: nothing moves or shrinks.
+  const bare = boot();
+  const withScore = boot({ score });
+  assert.equal(bare.context.diceWars.renderer.keepClear, null, 'with no score placed, the island has nothing to keep clear of');
+  assert.deepEqual(plain(withScore.context.diceWars.renderer.keepClear), { left: 10, top: 10, right: 106, bottom: 44 });
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const free = lay(bare, seed).s;
+    const renderer = lay(withScore, seed);
+    clearOfScore(renderer);
+    assert.ok(Math.abs(renderer.s - free) < free * 0.01, `seed ${seed}: the island is as large as before (${renderer.s} of ${free})`);
+  }
+
+  // On a short board, with the start sheet over its lower part, the island is
+  // moved down out of the score's way, and made smaller where the room runs out.
+  const phone = boot({
+    board: { left: 0, top: 100, width: 390, height: 480 },
+    panel: { left: 0, top: 280, width: 390, height: 300 },
+    score,
+  });
+  for (const seed of Array.from({ length: 60 }, (_, k) => 11 + k)) {
+    const renderer = lay(phone, seed);
+    assert.equal(renderer.cover, 300);
+    assert.ok(renderer.s >= 2, 'the island is still laid out');
+    clearOfScore(renderer);
+    for (const tower of renderer.stacks) {
+      assert.ok(tower.x >= 0 && tower.x + tower.w <= 390 && tower.y >= 0, 'nothing is cut off');
+      assert.ok(tower.tag.y + tower.tag.h <= renderer.h - 2, 'and every number tag can be read above the sheet');
+    }
+  }
+});
+
+test('a full tower of twelve dice stands three packs tall, on the board and in the throw panel', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const { DW, renderer } = diceWars;
+  startIntoHumanTurn(app);
+  const g = game(app);
+  const me = g.players.find((p) => p.isHuman).id;
+  const at = (id) => ({ clientX: renderer.centres[g.territories[id].centre * 2], clientY: renderer.centres[g.territories[id].centre * 2 + 1] });
+  /** A territory of yours with `attack` dice next to an enemy one with `defend`, both tappable where they stand. */
+  const pairWith = (attack, defend) => {
+    for (const from of g.territoriesOf(me)) {
+      const to = g.territories[from].neighbours.find((n) => g.owner[n] !== me);
+      if (to == null) continue;
+      g.dice[from] = attack;
+      g.dice[to] = defend;
+      app.draw();
+      if (renderer.territoryAt(at(from).clientX, at(from).clientY) === from && renderer.territoryAt(at(to).clientX, at(to).clientY) === to) return { from, to };
+      g.dice[from] = 1;
+      g.dice[to] = 1;
+    }
+    return null;
+  };
+  const packs = [];
+  const drawPack = DW.drawPack;
+  DW.drawPack = (ctx, x, y, size, faces, ...rest) => { packs.push({ x, y, size, dice: faces.length }); return drawPack(ctx, x, y, size, faces, ...rest); };
+  const throwDice = (pair) => {
+    packs.length = 0;
+    app.el('board').dispatch('pointerdown', at(pair.from));
+    app.el('board').dispatch('pointerdown', at(pair.to));
+    app.runUntilIdle();
+    app.draw();
+  };
+  try {
+    const dozen = pairWith(DW.MAX_DICE, DW.MAX_DICE);
+    assert.ok(dozen, 'a twelve-dice territory that can be tapped');
+    app.draw();
+    const tower = renderer.stacks.find((stack) => stack.id === dozen.from);
+    assert.equal(tower.cubes.length, 12, 'every die is on the board');
+    const a = tower.cubes[0][2];
+    const tops = tower.cubes.map((die) => die[1]);
+    assert.ok(Math.abs(Math.max(...tops) - Math.min(...tops) - DW.PACK_HEIGHT * a) < 1e-9, 'three packs high, each resting on the one below');
+    assert.ok(Math.min(...tops) - a / 2 >= tower.y - 1e-9, 'and the top pack is inside the hit box of its tower');
+
+    throwDice(dozen);
+    assert.deepEqual(packs.map((pack) => pack.dice), [4, 4, 4, 4, 4, 4], 'twelve dice a side, in three packs');
+    const step = DW.PACK_HEIGHT - 2;                                  // between the dice of one pack
+    const canvasOf = (side) => parseFloat(app.el(side ? 'throw-defence' : 'throw-attack').querySelector('.throw__dice').style.height);
+    for (const side of [0, 1]) {
+      const mine = packs.slice(side * 3, side * 3 + 3);
+      const size = mine[0].size;
+      const height = canvasOf(side);
+      assert.ok(mine[2].y > mine[0].y, 'the third pack takes a second row below the first two');
+      assert.ok(Math.abs(mine[2].x - 80) < 1e-9, 'on its own, in the middle');
+      const top = Math.min(...mine.map((pack) => pack.y)) - (step / 2 + 0.5) * size;
+      const bottom = Math.max(...mine.map((pack) => pack.y)) + (step / 2 + 1.5) * size;
+      assert.ok(top >= 0 && bottom <= height + 1e-9, `all twelve dice fit in the panel: from ${top} to ${bottom} of ${height}`);
+      assert.ok(height > 2 * DW.PACK_HEIGHT * size, 'the panel keeps room for two rows of packs');
+    }
+
+    // A shorter throw sits in the middle of that same room, so the panel never changes height.
+    const short = pairWith(5, 3);
+    assert.ok(short, 'a smaller pair to throw with');
+    throwDice(short);
+    assert.deepEqual(packs.map((pack) => pack.dice), [4, 1, 3]);
+    for (const [side, mine] of [[0, packs.slice(0, 2)], [1, packs.slice(2)]]) {
+      const size = mine[0].size;
+      const height = canvasOf(side);
+      assert.equal(canvasOf(side) > 2 * DW.PACK_HEIGHT * size, true);
+      const top = Math.min(...mine.map((pack) => pack.y)) - (step / 2 + 0.5) * size;
+      const bottom = Math.max(...mine.map((pack) => pack.y)) + (step / 2 + 1.5) * size;
+      assert.ok(Math.abs(top - (height - bottom)) <= 2, `the row is centred: ${top} above, ${height - bottom} below`);
+    }
+  } finally {
+    DW.drawPack = drawPack;
+  }
 });

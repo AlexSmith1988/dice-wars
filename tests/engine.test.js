@@ -16,6 +16,7 @@ const neighbouringCells = (map, cell) => {
 function checkMap(map) {
   const { territories } = map;
   const claimed = new Uint8Array(map.size);
+  const fewest = DW.leastCells(map.land.reduce((total, value) => total + value, 0), territories.length);
   for (const territory of territories) {
     const inside = new Set(territory.cells);
     for (const cell of territory.cells) {
@@ -24,7 +25,7 @@ function checkMap(map) {
       assert.ok(claimed[cell] === 0, `cell ${cell} belongs to two territories`);
       claimed[cell] = 1;
     }
-    assert.ok(territory.cells.length >= DW.MIN_TERRITORY, 'territory is big enough');
+    assert.ok(territory.cells.length >= fewest, `territory is big enough: ${territory.cells.length} of ${fewest}`);
     const parts = DW.connectedParts(territory.cells, (cell) => neighbouringCells(map, cell).filter((n) => inside.has(n)));
     assert.ok(parts.length === 1, 'territory is in one piece');
     assert.ok(inside.has(territory.centre), 'dice sit inside the territory');
@@ -115,12 +116,32 @@ test('generated maps are well-formed', () => {
   for (const map of maps(150)) checkMap(map);
 });
 
-test('maps have about the requested number of territories', () => {
-  const counts = maps(300).map((map) => map.territories.length);
-  const mean = counts.reduce((a, b) => a + b, 0) / counts.length;
-  assert.ok(Math.abs(mean - DW.MAP_TERRITORIES) < DW.MAP_TERRITORIES * 0.15, `mean ${mean}`);
-  assert.ok(Math.min(...counts) >= 18, `smallest ${Math.min(...counts)}`);
-  assert.ok(Math.max(...counts) <= 38, `largest ${Math.max(...counts)}`);
+test('maps have exactly the requested number of territories', () => {
+  // From the smallest island that can be chosen to the largest, in steps.
+  for (let wanted = DW.MAP_MIN_TERRITORIES; wanted <= DW.MAP_MAX_TERRITORIES; wanted += 3) {
+    const sample = maps(60, { territories: wanted });
+    for (const map of sample) {
+      assert.equal(map.territories.length, wanted, `${wanted} territories asked for`);
+      checkMap(map);
+    }
+  }
+  for (const wanted of [DW.MAP_MIN_TERRITORIES, DW.MAP_TERRITORIES, DW.MAP_MAX_TERRITORIES]) {
+    assert.equal(DW.generateMap(new DW.RNG(1), { territories: wanted }).territories.length, wanted);
+  }
+  assert.equal(DW.generateMap(new DW.RNG(2)).territories.length, DW.MAP_TERRITORIES, 'the usual number by default');
+});
+
+test('the more territories an island is cut into, the smaller they are', () => {
+  const sizes = (wanted) => {
+    const cells = maps(40, { territories: wanted }).flatMap((map) => map.territories.map((territory) => territory.cells.length));
+    return { mean: average(cells), largest: Math.max(...cells), smallest: Math.min(...cells) };
+  };
+  const few = sizes(DW.MAP_MIN_TERRITORIES);
+  const usual = sizes(DW.MAP_TERRITORIES);
+  const many = sizes(DW.MAP_MAX_TERRITORIES);
+  assert.ok(few.mean > usual.mean * 1.5 && usual.mean > many.mean * 1.3, `mean cells ${few.mean}, ${usual.mean}, ${many.mean}`);
+  assert.ok(many.smallest >= 3 && many.largest <= many.mean * 2.5, `from ${many.smallest} to ${many.largest} cells`);
+  assert.ok(few.largest <= few.mean * 2.5, `the largest of a few is ${few.largest} cells`);
 });
 
 test('a seed reproduces the same map', () => {
@@ -268,22 +289,42 @@ test('reinforcements come from the largest connected group', () => {
   assert.deepEqual(game.startSupply(), { player: 0, gain: 3, stock: 4 });
 });
 
-test('reinforcement dice respect the 8-dice and 64-stock limits', () => {
+test('reinforcement dice respect the stack limit and the bank of 64', () => {
+  const full = DW.MAX_DICE;
   const game = lineGame();
-  arrange(game, [0, 0, 0, 0, 1], [8, 7, 1, 1, 1]);
+  arrange(game, [0, 0, 0, 0, 1], [full, full - 1, 1, 1]);
   playAs(game, 0);
   game.players[0].stock = 62;
   assert.deepEqual(game.startSupply(), { player: 0, gain: 2, stock: 64 }, 'the bank stops at 64');
 
+  const room = 1 + 2 * (full - 1);                         // a die short of full, and two single dice
   let placed = 0;
   for (let at = game.placeDie(); at >= 0; at = game.placeDie()) {
     assert.notEqual(at, 0, 'a full territory gets nothing');
-    assert.ok(game.dice[at] <= DW.MAX_DICE, 'dice never exceed the limit');
+    assert.ok(game.dice[at] <= full, 'dice never exceed the limit');
     placed += 1;
   }
-  assert.equal(placed, 15, 'only the room that exists gets filled');
-  assert.equal(game.players[0].stock, 64 - 15);
-  assert.equal(game.players[0].dice, 32, 'the player\'s total follows');
+  assert.equal(placed, room, 'only the room that exists gets filled');
+  assert.equal(game.players[0].stock, 64 - room);
+  assert.equal(game.players[0].dice, 2 * full + 1 + room, 'the player\'s total follows');
+});
+
+test('a territory holds up to twelve dice', () => {
+  assert.equal(DW.MAX_DICE, 12);
+  const game = lineGame();
+  arrange(game, [0, 0, 1, 1, 1], [1, 1, 1, 1, 1]);
+  playAs(game, 0);
+  game.players[0].stock = 64;
+  while (game.placeDie() >= 0) { /* fill what can be filled */ }
+  assert.deepEqual([game.dice[0], game.dice[1]], [12, 12]);
+  assert.equal(game.players[0].stock, 64 - 22);
+  // The odds are worked out for stacks this tall: twelve against eleven is a
+  // two-to-one-on fight, level stacks lean to the defender, and twelve beat one outright.
+  const win = DW.winProbability;
+  assert.ok(win(12, 11) > 0.6 && win(12, 11) < 0.7, `12 against 11: ${win(12, 11)}`);
+  assert.ok(win(12, 12) < 0.5 && win(11, 12) < win(12, 12), 'ties go to the defender');
+  assert.ok(win(12, 1) > 0.9999, `12 against 1: ${win(12, 1)}`);
+  assert.ok(win(1, 12) < 0.0001, `1 against 12: ${win(1, 12)}`);
 });
 
 test('reinforcements land only on the current player\'s territories', () => {

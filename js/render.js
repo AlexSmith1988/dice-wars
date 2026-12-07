@@ -44,6 +44,13 @@
   const PACK_WIDTH = 2 * (K + 1);      // in units of `a`, the half-width of one die
   const PACK_HEIGHT = K + 2;            // from the top corner of the far die to the bottom of the near one
   const DIE_SPAN = 1.46;                // how many hexagon widths a pack of four spans on the board
+  const TOWER_PACKS = Math.ceil(DW.MAX_DICE / 4);     // packs in a full tower, each resting on the one below
+  // How far a full tower reaches above, and its number tag below, the centre of
+  // its hexagon, in units of `a`.
+  const ABOVE = TOWER_PACKS - 1 + K / 2 + 0.5 - 0.2;
+  const BELOW = K / 2 + 1.5 + 0.2;
+  // Hexagon-size units allotted beyond the land, either way, for the dice and their tags.
+  const SPAN = 1.75;
 
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
@@ -246,6 +253,7 @@
       this.covered = -1;
       this.a = 6;                  // half the width of one die on this board
       this.font = 11;              // size of the number tags
+      this.keepClear = null;       // a patch of the board the island stays out of: where the score is
       this.paintOrder = [];
     }
 
@@ -302,26 +310,92 @@
       }
       const margin = Math.max(10, Math.min(this.w, this.h) * 0.04);
       const boxW = maxX - minX + SQRT3;                 // hexagon-size units
-      const boxH = maxY - minY + 3;                     // room for two packs of dice and their number tags
+      const boxH = maxY - minY + 2 * SPAN;              // and room around the land for the dice and their number tags
       const room = Math.max(80, this.h - this.cover);   // the part of the board not hidden behind a menu
-      const s = Math.max(2, Math.min((this.w - margin * 2) / boxW, (room - margin * 2) / boxH, 34));
-      this.s = s;
-      // A pack of four is appreciably wider than the hexagon its tower stands
-      // on: territories hold several hexagons, so there is land to spare around it.
-      this.a = Math.max(3.1, s * SQRT3 * DIE_SPAN / PACK_WIDTH);
-      this.font = Math.max(9.5, Math.min(14, s * 0.62));
-      // Below its hexagon a tower reaches further than above it, since its number
-      // tag sits in front of the dice. `boxH` allots 1.5 * s either way, so the
-      // island is raised by the difference to keep the tags on the board.
-      const below = 2.35 * this.a + 2 + Math.round(this.font * 1.2) + 3;
-      const sag = Math.max(0, below - 1.5 * s);
       this.centres = new Float64Array(map.size * 2);
-      for (let cell = 0; cell < map.size; cell++) {
-        this.centres[cell * 2] = this.w / 2 - s * (minX + maxX) / 2 + s * map.xy[cell * 2];
-        this.centres[cell * 2 + 1] = (room - sag) / 2 - s * (minY + maxY) / 2 + s * map.xy[cell * 2 + 1];
+      const place = (s) => {
+        this.s = s;
+        // A pack of four is appreciably wider than the hexagon its tower stands
+        // on: territories hold several hexagons, so there is land to spare around it.
+        this.a = Math.max(3.1, s * SQRT3 * DIE_SPAN / PACK_WIDTH);
+        this.font = Math.max(9.5, Math.min(14, s * 0.62));
+        // A tower reaches further below its hexagon than above it, since its
+        // number tag sits in front of the dice: the island is raised by the
+        // difference, so that the tags stay on the board.
+        const sag = Math.max(0, (BELOW * this.a + 2 + this.tagHeight() + 3) - SPAN * s);
+        for (let cell = 0; cell < map.size; cell++) {
+          this.centres[cell * 2] = this.w / 2 - s * (minX + maxX) / 2 + s * map.xy[cell * 2];
+          this.centres[cell * 2 + 1] = (room - sag) / 2 - s * (minY + maxY) / 2 + s * map.xy[cell * 2 + 1];
+        }
+      };
+      let s = Math.max(2, Math.min((this.w - margin * 2) / boxW, (room - margin * 2) / boxH, 34));
+      // Should the island, dice and all, reach under the score in the board's
+      // corner, it comes down out of its way. Where the number tags would then
+      // leave the board, the island shrinks until there is room; should none
+      // turn up, it comes down as far as the tags allow and no further.
+      const comeDown = (by) => {
+        for (let cell = 0; cell < map.size; cell++) this.centres[cell * 2 + 1] += by;
+      };
+      for (let attempt = 0; attempt < 12; attempt++) {
+        place(s);
+        const push = this.underScore();
+        if (push <= 0) break;
+        const bottom = this.lowestTag();
+        if (push <= (room - margin) - bottom) {
+          comeDown(push);
+          break;
+        }
+        if (attempt === 11) {
+          comeDown(Math.min(push, room - 2 - bottom));
+          break;
+        }
+        const short = push - ((room - margin) - bottom);    // how much too far down that would be
+        s = Math.max(2, s * (room - margin * 2 - short * 2) / (room - margin * 2));
       }
       this.rim = Math.max(1.4, Math.min(3.4, s * 0.16));
       this.stacks.length = 0;     // everything moves when the scale changes
+    }
+
+    /** A patch of the board, in CSS pixels, that the island is kept clear of: the score in its corner. */
+    keepClearOf(box) {
+      const same = (a, b) => Boolean(a) === Boolean(b) && (!a || ['left', 'top', 'right', 'bottom'].every((side) => a[side] === b[side]));
+      if (same(this.keepClear, box)) return;
+      this.keepClear = box;
+      this.w = 0;                 // forces a fresh layout
+      this.resize();
+    }
+
+    tagHeight() {
+      return Math.round(this.font * 1.2) + 3;
+    }
+
+    /** Where the lowest number tag ends: it has to stay on the board. */
+    lowestTag() {
+      let bottom = 0;
+      for (const territory of this.game.territories) {
+        bottom = Math.max(bottom, this.centres[territory.centre * 2 + 1] + BELOW * this.a + 2 + this.tagHeight());
+      }
+      return bottom;
+    }
+
+    /**
+     * How far the island has to come down for its land, and the tallest tower
+     * that may stand on it, to clear the patch kept clear; 0 if they already do.
+     */
+    underScore() {
+      const box = this.keepClear;
+      if (!box) return 0;
+      const { a, s } = this;
+      const centres = new Set(this.game.territories.map((territory) => territory.centre));
+      let push = 0;
+      for (const cell of this.landCells) {
+        const x = this.centres[cell * 2];
+        const y = this.centres[cell * 2 + 1];
+        if (x + SQRT3 / 2 * s <= box.left || x - SQRT3 / 2 * s >= box.right || y + s <= box.top) continue;
+        const top = y - s - (centres.has(cell) ? ABOVE * a : 0);
+        push = Math.max(push, box.bottom + 4 - top);
+      }
+      return push;
     }
 
     corner(cell, k, grow) {
@@ -436,8 +510,8 @@
     }
 
     /**
-     * One territory's dice: up to two packs of four, the second resting on the
-     * first, with the count on a tag in front. A freshly placed die pops in.
+     * One territory's dice: packs of four, the second and third resting on the
+     * ones below, with the count on a tag in front. A freshly placed die pops in.
      */
     drawTower(ctx, territory, now, pops) {
       const { game } = this;
@@ -455,17 +529,16 @@
       const y = this.centres[cell * 2 + 1] + base * 0.2;
       const skin = SKINS[game.owner[id]];
       const shown = Math.min(6, count);
-      const ground = Math.min(4, count);
-      const upper = count - ground;
       const scale = this.dpr;
       const cubes = [];             // [x, y, half-width] of every die, for hit testing
-      drawPack(ctx, x, y, a, new Array(ground).fill(shown), skin, scale, 0, base, cubes);
-      if (upper) drawPack(ctx, x, y, a, new Array(upper).fill(shown), skin, scale, a, base, cubes);
+      for (let left = count, rise = 0; left > 0; left -= 4, rise += a) {
+        drawPack(ctx, x, y, a, new Array(Math.min(4, left)).fill(shown), skin, scale, rise, base, cubes);
+      }
 
       const front = y + (K / 2 + 1.5) * base;          // the bottom corner of the nearest die
       const tag = drawTag(ctx, x, front + 2, String(count), skin.rim, this.font, scale);
       const half = (K + 1) * a;
-      const top = y - (upper ? a : 0) - (K / 2 + 0.5) * a;
+      const top = y - (Math.ceil(count / 4) - 1 + K / 2 + 0.5) * a;
       this.stacks.push({
         id,
         x: x - half,
