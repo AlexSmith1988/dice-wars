@@ -27,6 +27,7 @@ Keyboard: **E** ends your turn, **Esc** deselects.
 - **Islands with character.** A new island every game, in many shapes: lobes joined by narrow necks, peninsulas, bays and inlets, and lakes in the middle of the land.
 - **A score that carries over.** It goes up by 1 for each territory you take and down by 1 for each one you lose, and is kept from game to game. The **Score** badge stays in the corner of the board from the start screen to the result.
 - **Dice you can count.** Each territory shows its dice as small three-dimensional dice, in packs of up to four and up to three packs tall, with the number on a tag in front.
+- **Fireworks for a win.** Take the whole island and rockets go up around the result screen, bursting into balls, rings and golden willows, each with its whistle and thump, and ending in a salvo. The show lasts about twenty seconds and then the sky clears. With your system set to reduce motion, the win is shown without it.
 - **No pop-ups.** A battle is rolled in the side panel: the dice on show in the middle, and a log of past throws underneath, newest first, with your own throws highlighted.
 - **Second chances.** The menu in mid-game offers to go back to the game, start the same island over, or deal another one.
 - 2 to 8 players: you against the classic computer opponent, which never attacks with fewer dice and gangs up on a runaway leader
@@ -35,6 +36,8 @@ Keyboard: **E** ends your turn, **Esc** deselects.
 - Normal and fast animation speed
 - Mouse and touch input, with a layout that adapts from phones to desktops
 - Your score and settings are remembered between visits by your browser
+
+![A win: fireworks go off around the result screen](docs/fireworks.png)
 
 ![The start screen: players, island size, language, and the score in the corner](docs/start.png)
 
@@ -61,6 +64,7 @@ npm test
 | `js/engine.js` | Rules and map generation, with no DOM access |
 | `js/ai.js` | The computer player |
 | `js/render.js` | Canvas drawing: the island, the dice and the highlights |
+| `js/fireworks.js` | The fireworks for a win |
 | `js/main.js` | Game flow and interface wiring: menu, throw panel, log |
 | `js/i18n.js`, `js/audio.js` | Interface text (English and Russian) and sound |
 | `tests/` | Test suite |

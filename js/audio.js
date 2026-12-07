@@ -37,23 +37,37 @@
       osc.stop(start + duration + 0.03);
     }
 
-    /** A short burst of filtered noise: dice knocking together. */
-    rattle(at, volume) {
+    /**
+     * A burst of filtered noise `seconds` long that dies away: the making of a
+     * rattle or a boom. `fade` says how sharply it fades (1 steadily, more abruptly).
+     */
+    noise(at, seconds, volume, type, frequency, q, fade) {
       const ctx = this.ctx;
-      const frames = Math.ceil(0.06 * ctx.sampleRate);
+      const frames = Math.ceil(seconds * ctx.sampleRate);
       const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
       const data = buffer.getChannelData(0);
-      for (let i = 0; i < frames; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / frames);
+      for (let i = 0; i < frames; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / frames, fade);
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = 2300;
-      filter.Q.value = 1.1;
+      filter.type = type;
+      filter.frequency.value = frequency;
+      filter.Q.value = q;
       const gain = ctx.createGain();
       gain.gain.value = volume;
       source.connect(filter).connect(gain).connect(ctx.destination);
       source.start(ctx.currentTime + at);
+    }
+
+    /** Dice knocking together. */
+    rattle(at, volume) {
+      this.noise(at, 0.06, volume, 'bandpass', 2300, 1.1, 1);
+    }
+
+    /** A shell going off: a thump, and the wash of noise behind it. */
+    boom(at, volume) {
+      this.tone(150 + Math.random() * 40, at, 0.4, 'sine', volume, 45);
+      this.noise(at, 0.6, volume * 0.5, 'lowpass', 900, 0.7, 2.5);
     }
 
     play(name) {
@@ -68,6 +82,8 @@
         case 'supply': this.tone(440, 0, 0.1, 'triangle', 0.08, 660); break;
         case 'victory': [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone(f, i * 0.12, 0.3, 'triangle', 0.16)); break;
         case 'defeat': [392, 330, 262].forEach((f, i) => this.tone(f, i * 0.2, 0.4, 'triangle', 0.14)); break;
+        case 'launch': this.noise(0, 0.25, 0.05, 'highpass', 3000, 0.7, 2); this.tone(520, 0, 0.55, 'sine', 0.035, 1500); break;
+        case 'burst': this.boom(0, 0.2); break;
         default: throw new Error('unknown sound ' + name);
       }
     }

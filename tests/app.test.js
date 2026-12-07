@@ -129,7 +129,7 @@ function boot(options = {}) {
       getItem: (key) => (Object.hasOwn(stored, key) ? stored[key] : null),
       setItem: (key, value) => saved.set(key, value),
     },
-    matchMedia: () => ({ matches: false }),
+    matchMedia: () => ({ matches: options.reducedMotion === true }),
     ResizeObserver: class { observe() {} },
     addEventListener() {},
   };
@@ -291,6 +291,42 @@ function throwOnce(app) {
   return { ...plan, battle };
 }
 
+/**
+ * Lays the game out one throw from a win, on your turn: you hold every territory
+ * but one, which an enemy holds with a single die, and your territory next door
+ * holds twelve. Returns the two territories' spots on the board, for clicking.
+ */
+function oneThrowFromWinning(app) {
+  startIntoHumanTurn(app);
+  const state = app.context.diceWars;
+  const g = game(app);
+  const me = g.current;
+  const at = (id) => {
+    const cell = g.territories[id].centre;
+    return { clientX: state.renderer.centres[cell * 2], clientY: state.renderer.centres[cell * 2 + 1] };
+  };
+  const borders = [];                                               // enemy territories next to one of yours
+  for (const from of g.territoriesOf(me)) {
+    for (const to of g.territories[from].neighbours) if (g.owner[to] !== me) borders.push({ from, to, foe: g.owner[to] });
+  }
+  for (const { from, to, foe } of borders) {
+    g.owner.fill(me);
+    g.owner[to] = foe;
+    g.dice.fill(1);
+    g.dice[from] = state.DW.MAX_DICE;
+    for (const player of g.players) g.refresh(player.id);
+    state.renderer.invalidate();
+    app.draw();                                                     // the towers are drawn, and with them their hit boxes
+    const fromPoint = at(from);
+    const toPoint = at(to);
+    // A taller tower next door can be drawn over the spot.
+    if (state.renderer.territoryAt(fromPoint.clientX, fromPoint.clientY) !== from) continue;
+    if (state.renderer.territoryAt(toPoint.clientX, toPoint.clientY) !== to) continue;
+    return { from, to, fromPoint, toPoint };
+  }
+  assert.fail('no enemy territory can be clicked next to one of yours');
+}
+
 test('the page boots to the menu', () => {
   const app = boot();
   const { diceWars } = app.context;
@@ -317,6 +353,12 @@ test('the page boots to the menu', () => {
   assert.equal(app.el('size').max, String(diceWars.DW.MAP_MAX_TERRITORIES));
   assert.equal(app.el('size').value, String(diceWars.DW.MAP_TERRITORIES));
   assert.equal(app.el('size-value').textContent, '27 territories');
+  // The fireworks wait on a canvas of their own, inside the result screen (over its
+  // backdrop, behind its panel), until a game is won.
+  const page = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.match(page, /<div class="overlay" id="result-overlay"[^>]*>\s*<canvas class="fireworks" id="fireworks" aria-hidden="true" hidden><\/canvas>/);
+  assert.equal(Array.from(page.matchAll(/id="fireworks"/g)).length, 1, 'and there is the one canvas');
+  assert.equal(diceWars.fireworks.running, false);
 });
 
 test('the interface follows the browser language and the toggle', () => {
@@ -381,6 +423,7 @@ test('a whole game plays out to the result screen, then starts over', () => {
   assert.ok(game(app).turnCount > 7, 'several rounds were played');
   assert.equal(game(app).winner >= 0, true, 'a winner is declared');
   assert.equal(game(app).players.filter((p) => p.alive).length, 1);
+  assert.equal(diceWars.fireworks.running, false, 'passing every turn wins nothing: no fireworks');
 
   // Every throw of the game is in the log, the last one right at the top,
   // and no more of them than the log keeps.
@@ -1091,4 +1134,87 @@ test('a full tower of twelve dice stands three packs tall, on the board and in t
   } finally {
     DW.drawPack = drawPack;
   }
+});
+
+/** Wins the game with a click on each of two territories, as on the page: twelve dice against one. */
+function winByClicking(app) {
+  const plan = oneThrowFromWinning(app);
+  app.el('board').dispatch('pointerdown', plan.fromPoint);
+  app.el('board').dispatch('pointerdown', plan.toPoint);
+  app.runUntilIdle();                                               // the dice roll, and the last enemy territory falls
+  assert.equal(app.context.diceWars.app.phase, 'over');
+  assert.equal(app.el('result-overlay').hidden, false);
+}
+
+test('a win sets off fireworks over the result screen, and the show ends by itself', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const sky = diceWars.fireworks;
+  app.el('fireworks').hidden = true;                                // as the page has it until a game is won
+  const heard = [];
+  diceWars.sound.play = (name) => { heard.push(name); };
+
+  winByClicking(app);
+  assert.equal(game(app).winner, game(app).players.findIndex((p) => p.isHuman), 'you have taken the island');
+  assert.deepEqual(heard.slice(-1), ['victory'], 'the fanfare sounds first');
+  assert.equal(sky.running, true, 'and the fireworks start');
+  assert.equal(app.el('fireworks').hidden, false, 'on their canvas, now on show');
+
+  let peak = 0;                                                     // the most sparks there have been in the sky
+  const playOn = (ms) => {
+    for (let left = ms; left > 0; left -= 16) {
+      app.advance(16);
+      app.draw();
+      peak = Math.max(peak, sky.sparks.length);
+    }
+  };
+  assert.equal(sky.rockets.length + sky.sparks.length, 0, 'nothing is in the sky before the first frame');
+  playOn(3000);
+  assert.ok(peak >= 26, 'rockets have gone up and burst into sparks');
+  assert.ok(heard.includes('launch') && heard.includes('burst'), 'each of them heard');
+  assert.equal(sky.running, true, 'and the show goes on');
+  playOn(60 * 1000);
+  assert.equal(sky.running, false, 'until, some twenty seconds on, it ends by itself');
+  assert.equal(sky.rockets.length + sky.sparks.length, 0, 'leaving the sky clear');
+  assert.equal(app.el('fireworks').hidden, true, 'and the canvas out of the way');
+  assert.equal(app.el('result-overlay').hidden, false, 'the result stays on show');
+  assert.equal(heard.filter((name) => name === 'victory').length, 1, 'the fanfare is not played again');
+});
+
+test('leaving the result screen stops the fireworks', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const sky = diceWars.fireworks;
+  const quiet = (when) => {
+    assert.equal(sky.running, false, when);
+    assert.equal(sky.rockets.length + sky.sparks.length, 0, 'the sky is cleared');
+    assert.equal(app.el('fireworks').hidden, true, 'and the canvas put away');
+  };
+  winByClicking(app);
+  assert.equal(sky.running, true);
+  app.el('result-menu').dispatch('click');
+  quiet('Menu on the result screen');
+
+  winByClicking(app);
+  assert.equal(sky.running, true);
+  app.el('result-again').dispatch('click');
+  quiet('Play again');
+  app.advance(5000);
+  app.draw();
+  quiet('and nothing goes up in the game that follows');
+});
+
+test('for those who ask for less motion, a win goes without fireworks', () => {
+  const app = boot({ reducedMotion: true });
+  const { diceWars } = app.context;
+  app.el('fireworks').hidden = true;                                // as the page has it until a game is won
+  winByClicking(app);
+  assert.equal(game(app).winner, game(app).players.findIndex((p) => p.isHuman), 'you have taken the island');
+  assert.equal(diceWars.fireworks.running, false, 'the win is celebrated in silence and stillness');
+  for (let frame = 0; frame < 60 * 10; frame++) {
+    app.advance(16);
+    app.draw();
+  }
+  assert.equal(diceWars.fireworks.rockets.length + diceWars.fireworks.sparks.length, 0, 'nothing goes up');
+  assert.equal(app.el('fireworks').hidden, true, 'and the canvas stays out of the way');
 });

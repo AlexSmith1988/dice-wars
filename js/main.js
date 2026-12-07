@@ -47,6 +47,10 @@
   const canvas = $('board');
   const renderer = new DW.Renderer(canvas);
   const sound = new DW.Sound();
+  // A win is celebrated with fireworks around the result panel, to the sound of each rocket.
+  const fireworks = new DW.Fireworks($('fireworks'));
+  fireworks.onLaunch = () => sound.play('launch');
+  fireworks.onBurst = () => sound.play('burst');
   const view = { hover: -1, selected: -1, targets: [], focus: null, pops: {} };
   // `run` numbers the current game: callbacks scheduled for an older run do nothing.
   const app = {
@@ -485,6 +489,7 @@
   function showMenu() {
     app.run += 1;
     cancelTimers();
+    fireworks.stop();
     hide($('result-overlay'));
     show($('menu-overlay'));
     $('resume').hidden = true;
@@ -538,6 +543,7 @@
     const over = app.phase === 'over';              // from the result screen: a new island
     app.run += 1;
     cancelTimers();
+    fireworks.stop();
     hide($('menu-overlay'));
     hide($('result-overlay'));
     $('resume').hidden = true;
@@ -697,6 +703,7 @@
     $('result-score').textContent = t('score.result', { change: change(score.game), total: shown(score.all) });
     $('result-watch').hidden = kind !== 'eliminated';
     show($('result-overlay'));
+    if (kind === 'victory' && !reduceMotion) fireworks.start(performance.now());
     (kind === 'eliminated' ? $('result-watch') : $('result-again')).focus();
   }
 
@@ -814,6 +821,7 @@
   window.addEventListener('resize', () => {
     syncMenu();                                     // the menu sheet may cover a different stretch of board
     if (app.lastThrow) app.lastThrow.drawn = false; // and the dice on show need painting at the new size
+    if (fireworks.running) fireworks.resize();      // the fireworks follow the screen
   });
 
   function frame(now) {
@@ -830,10 +838,11 @@
       drawThrow(now);
       shown.drawn = shown.settled;
     }
+    if (fireworks.running) fireworks.draw(now);
   }
 
   // Exposed for tinkering from the browser console.
-  window.diceWars = { app, view, renderer, DW };
+  window.diceWars = { app, view, renderer, fireworks, sound, DW };
 
   sound.enabled = settings.sound;
   applyLanguage();
