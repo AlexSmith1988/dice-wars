@@ -131,8 +131,8 @@ test('maps have exactly the requested number of territories', () => {
   assert.equal(DW.generateMap(new DW.RNG(2)).territories.length, DW.MAP_TERRITORIES, 'the usual number by default');
 });
 
-test('an island too large for the usual grid grows with the number of territories, and a territory keeps most of its room', () => {
-  for (const [wanted, cols, rows] of [[10, 28, 20], [50, 28, 20], [60, 31, 22], [75, 34, 24], [100, 40, 28]]) {
+test('an island too large for the usual grid grows with the number of territories, and a territory has four times the room', () => {
+  for (const [wanted, cols, rows] of [[10, 28, 20], [50, 28, 20], [60, 37, 26], [75, 51, 37], [100, 79, 57]]) {
     for (const terrain of [1, 3, 5]) {
       const map = DW.generateMap(new DW.RNG(11), { territories: wanted, terrain });
       assert.deepEqual([map.cols, map.rows], [cols, rows], `${wanted} territories, terrain ${terrain}: the grid`);
@@ -141,22 +141,26 @@ test('an island too large for the usual grid grows with the number of territorie
   const own = DW.generateMap(new DW.RNG(3), { cols: 12, rows: 9, territories: 10 });
   assert.deepEqual([own.cols, own.rows], [12, 9], 'a grid of its own is kept as it is');
   // Up to the crowded island the territories get smaller as there are more of them; beyond it the
-  // island grows instead, so that a territory has most of the room it has on the crowded one.
+  // island grows faster, so that a territory of the largest island has four times the room.
   for (const terrain of [1, 2, 3, 4, 5]) {
     const room = (wanted) => average(maps(20, { territories: wanted, terrain }).flatMap((map) => map.territories.map((territory) => territory.cells.length)));
-    assert.ok(room(100) > room(50) * 0.85, `terrain ${terrain}: ${room(100).toFixed(1)} cells a territory against ${room(50).toFixed(1)}`);
+    assert.ok(room(100) > room(50) * 3, `terrain ${terrain}: ${room(100).toFixed(1)} cells a territory against ${room(50).toFixed(1)}`);
   }
 });
 
-test('the more territories an island is cut into, the smaller they are', () => {
+test('the more territories an island is cut into, the smaller they are, until the island itself grows', () => {
   const sizes = (wanted) => {
     const cells = maps(40, { territories: wanted }).flatMap((map) => map.territories.map((territory) => territory.cells.length));
     return { mean: average(cells), largest: Math.max(...cells), smallest: Math.min(...cells) };
   };
   const few = sizes(DW.MAP_MIN_TERRITORIES);
   const usual = sizes(DW.MAP_TERRITORIES);
+  const crowded = sizes(50);
   const many = sizes(DW.MAP_MAX_TERRITORIES);
-  assert.ok(few.mean > usual.mean * 1.5 && usual.mean > many.mean * 1.3, `mean cells ${few.mean}, ${usual.mean}, ${many.mean}`);
+  assert.ok(few.mean > usual.mean * 1.5 && usual.mean > crowded.mean * 1.3, `mean cells ${few.mean}, ${usual.mean}, ${crowded.mean}`);
+  // Past fifty the island grows faster than the count, so that a territory of the largest island has
+  // four times the room: enough for a full tower of dice and its number to stand on their own ground.
+  assert.ok(many.mean > crowded.mean * 3, `mean cells ${crowded.mean} on the crowded island, ${many.mean} on the largest`);
   assert.ok(many.smallest >= 3 && many.largest <= many.mean * 2.5, `from ${many.smallest} to ${many.largest} cells`);
   assert.ok(few.largest <= few.mean * 2.5, `the largest of a few is ${few.largest} cells`);
 });

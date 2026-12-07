@@ -32,8 +32,9 @@
   // An island is cut into 27 territories unless another number is chosen, which
   // may be anywhere from 10 to 100. Up to `MAP_CROWDED` of them the island is
   // of one size and the territories the smaller the more there are; beyond it
-  // the island grows with the count, and a territory keeps the room it has
-  // on the crowded island.
+  // the island grows with the count, faster and faster, so that a territory of
+  // the largest island has four times the room it has on the crowded one: a
+  // full tower of dice and its number stand on their own ground.
   const MAP_TERRITORIES = 27;
   const MAP_MIN_TERRITORIES = 10;
   const MAP_MAX_TERRITORIES = 100;
@@ -528,8 +529,11 @@
   function generateMap(rng, options) {
     const o = options || {};
     const wanted = Math.max(1, Math.floor(o.territories) || MAP_TERRITORIES);
-    // A grid of the usual shape, its room growing with the island: unless the grid is given.
-    const spread = o.cols || o.rows ? 1 : Math.sqrt(Math.max(1, wanted / MAP_CROWDED));
+    // A grid of the usual shape, its room growing with the island: unless the grid is given. Past the
+    // crowded count a territory's room grows with the square of the count: twice the territories, four
+    // times the room.
+    const beyond = Math.max(1, wanted / MAP_CROWDED);
+    const spread = o.cols || o.rows ? 1 : beyond * Math.sqrt(beyond);
     const cols = o.cols || Math.round(MAP_COLS * spread);
     const rows = o.rows || Math.round(MAP_ROWS * spread);
     const size = cols * rows;
@@ -1100,17 +1104,35 @@
     const rank = rng.shuffle(range(count));
     const share = range(count).map((player) => Math.floor(total / count) + (rank.indexOf(player) < total % count ? 1 : 0));
     const slots = range(count).map(() => []);                  // the sizes of the pieces each player has coming
+    const held = (player) => slots[player].reduce((all, size) => all + size, 0);
     for (const group of groups.map((_, at) => at).sort((a, b) => sizeOf(b) - sizeOf(a))) {
-      const sum = (player) => slots[player].reduce((all, size) => all + size, 0);
       let pick = -1;
       for (const player of range(count)) {
         if (slots[player].length === pieces) continue;
         // As many pieces as the others; among equals, whoever comes closest to their share.
         const better = pick < 0 || slots[player].length < slots[pick].length
-          || (slots[player].length === slots[pick].length && Math.abs(sum(player) + sizeOf(group) - share[player]) < Math.abs(sum(pick) + sizeOf(group) - share[pick]));
+          || (slots[player].length === slots[pick].length && Math.abs(held(player) + sizeOf(group) - share[player]) < Math.abs(held(pick) + sizeOf(group) - share[pick]));
         if (better) pick = player;
       }
       slots[pick].push(sizeOf(group));
+    }
+    // The shares are brought within a territory of each other: whoever has the
+    // most trades a piece with whoever has the least, for one smaller by as
+    // nearly half the difference as there is, until none is to be found.
+    for (let guard = 0; guard < pieces * count; guard++) {
+      const [most, least] = range(count).reduce(([most, least], player) => [held(player) > held(most) ? player : most, held(player) < held(least) ? player : least], [0, 0]);
+      const gap = held(most) - held(least);
+      if (gap <= 1) break;
+      let trade = null;
+      for (const big of slots[most]) {
+        for (const small of slots[least]) {
+          const by = big - small;                         // how much nearer each other the trade brings the two
+          if (by > 0 && by <= Math.floor(gap / 2) && (!trade || by > trade[0] - trade[1])) trade = [big, small];
+        }
+      }
+      if (!trade) break;
+      slots[most].splice(slots[most].indexOf(trade[0]), 1, trade[1]);
+      slots[least].splice(slots[least].indexOf(trade[1]), 1, trade[0]);
     }
 
     /** A deal in the making: who holds what, the sizes each player still has coming, and the pieces not dealt yet. */

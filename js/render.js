@@ -373,8 +373,11 @@ const FILL_MOST = 1.3;
         this.s = s;
         // A pack of four is appreciably wider than the hexagon its tower stands
         // on: territories hold several hexagons, so there is land to spare around it.
-        this.a = Math.max(3.1, s * SQRT3 * DIE_SPAN / PACK_WIDTH);
-        this.font = Math.max(9.5, Math.min(14, s * 0.62));
+        // The least a die or its number is drawn at holds on the board as the
+        // island opens, not on the island fitted whole: one too large for the
+        // usual grid opens enlarged, and is not drawn coarser for that.
+        this.a = Math.max(3.1 / this.grown, s * SQRT3 * DIE_SPAN / PACK_WIDTH);
+        this.font = Math.max(9.5 / this.grown, Math.min(14 / this.grown, s * 0.62));
         // A tower reaches further below its hexagon than above it, since its
         // number tag sits in front of the dice: the island is raised by the
         // difference, so that the tags stay on the board.
@@ -392,6 +395,7 @@ const FILL_MOST = 1.3;
       // have where the usual island fits the board, and it reaches beyond the board, to be moved about.
       const usual = Math.max(2, Math.min(across * map.cols / MAP_COLS, down * map.rows / MAP_ROWS, 34));
       const tooLarge = usual > fitted;
+      this.grown = Math.max(1, usual / fitted);
       let s = fitted;
       // Should the island, dice and all, reach under the score in the board's
       // corner, it comes down out of its way. Where the number tags would then
@@ -441,7 +445,6 @@ const FILL_MOST = 1.3;
       // at least, as far as the whole of it, dice and tags included, still lies
       // between the board's margins.
       this.fillZoom = Math.max(1, Math.min(FILL_MOST, Math.max(across, down) / fitted, (room - margin * 2) / Math.max(1, y1 - y0)));
-      this.grown = Math.max(1, usual / fitted);
       this.home();
     }
 
@@ -714,7 +717,10 @@ const FILL_MOST = 1.3;
       const id = territory.id;
       const count = game.dice[id];
       const cell = territory.centre;
-      const base = this.a;
+      // However far the island is shrunk to be seen whole, a die is never drawn
+      // smaller than it need be, nor its number.
+      const base = Math.max(this.a, 3.1 / this.zoom);
+      const font = Math.max(this.font, 9.5 / this.zoom);
       let a = base;
       const born = pops[id];
       if (born != null) {
@@ -733,7 +739,6 @@ const FILL_MOST = 1.3;
       }
 
       const front = y + (K / 2 + 1.5) * base;          // the bottom corner of the nearest die
-      const tag = drawTag(ctx, x, front + 2, String(count), skin.rim, this.font, scale);
       const half = (K + 1) * a;
       const top = y - (Math.ceil(count / 4) - 1 + K / 2 + 0.5) * a;
       this.stacks.push({
@@ -741,9 +746,10 @@ const FILL_MOST = 1.3;
         x: x - half,
         y: top,
         w: half * 2,
-        h: front + 2 + tag.h - top,
+        h: front + 2 - top,
         cubes,
-        tag: { x: x - tag.w / 2, y: front + 2, w: tag.w, h: tag.h },
+        label: { x, y: front + 2, text: String(count), rim: skin.rim, font, scale },   // its number, drawn once every tower's dice are
+        tag: null,
       });
     }
 
@@ -775,6 +781,14 @@ const FILL_MOST = 1.3;
       }
 
       for (const territory of this.paintOrder) this.drawTower(ctx, territory, now, view.pops);
+      // Every number is drawn once every tower's dice are, so that none of them
+      // is hidden behind a tower standing in front of it.
+      for (const tower of this.stacks) {
+        const label = tower.label;
+        const tag = drawTag(ctx, label.x, label.y, label.text, label.rim, label.font, label.scale);
+        tower.tag = { x: label.x - tag.w / 2, y: label.y, w: tag.w, h: tag.h };
+        tower.h = label.y + tag.h - tower.y;
+      }
     }
 
     /** Which territory (dice and number tag included) is under a point of the board, in board pixels. */
@@ -786,10 +800,12 @@ const FILL_MOST = 1.3;
       px = px0;
       py = py0;
       for (let i = this.stacks.length - 1; i >= 0; i--) {
-        const tower = this.stacks[i];                  // towers drawn later, so nearer, answer first
+        const tag = this.stacks[i].tag;                 // the numbers lie over every tower, so they answer first
+        if (px >= tag.x && px <= tag.x + tag.w && py >= tag.y && py <= tag.y + tag.h) return this.stacks[i].id;
+      }
+      for (let i = this.stacks.length - 1; i >= 0; i--) {
+        const tower = this.stacks[i];                   // then the dice, towers drawn later being nearer
         if (px < tower.x || px > tower.x + tower.w || py < tower.y || py > tower.y + tower.h) continue;
-        const tag = tower.tag;
-        if (px >= tag.x && px <= tag.x + tag.w && py >= tag.y && py <= tag.y + tag.h) return tower.id;
         if (tower.cubes.some((die) => onDie(px, py, die[0], die[1], die[2]))) return tower.id;
       }
       const [q, r] = hexRound((SQRT3 / 3 * (px - this.centres[0]) - (py - this.centres[1]) / 3) / this.s, (2 / 3 * (py - this.centres[1])) / this.s);

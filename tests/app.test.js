@@ -2000,16 +2000,43 @@ test('an island too large for the usual grid keeps the size of its hexagons and 
     layIsland(app, 3, 100);
     const [wasLeft, , wasRight] = reachOf(renderer);
     assert.ok(wasRight > 1000, `${name}: the island reaches beyond the board on the right`);
+    const by = 900 - wasRight;                            // brings its right edge to 900, well onto the board
     board.dispatch('pointerdown', { pointerId: 7, pointerType: 'mouse', button: 2, clientX: 500, clientY: 350 });
-    board.dispatch('pointermove', { pointerId: 7, pointerType: 'mouse', button: 2, clientX: 300, clientY: 350 });
-    board.dispatch('pointerup', { pointerId: 7, pointerType: 'mouse', button: 2, clientX: 300, clientY: 350 });
+    board.dispatch('pointermove', { pointerId: 7, pointerType: 'mouse', button: 2, clientX: 500 + by, clientY: 350 });
+    board.dispatch('pointerup', { pointerId: 7, pointerType: 'mouse', button: 2, clientX: 500 + by, clientY: 350 });
     let [left, , right] = reachOf(renderer);
-    assert.ok(nearly(left, wasLeft - 200) && nearly(right, wasRight - 200) && right <= 1000, `${name}: the map follows, and what lay beyond the board on the right comes into view`);
+    assert.ok(nearly(left, wasLeft + by) && nearly(right, 900), `${name}: the map follows, and the island's right edge, beyond the board, comes into view (${right.toFixed(0)})`);
     for (let i = 0; i < 60; i++) board.dispatch('wheel', { deltaY: 100, deltaMode: 0, clientX: 500, clientY: 350 });
     assert.ok(Math.abs(renderer.zoom - 1) < 1e-9, `${name}: zooming out brings the whole island into view`);
     [left, , right] = reachOf(renderer);
     assert.ok(left >= -1e-6 && right <= 1000 + 1e-6, `${name}: whole, it lies on the board`);
   }
+});
+
+test('every number lies over the dice, so that none of them is hidden behind a tower standing in front of it', () => {
+  // Fifty territories of the crowded island packed with towers of sixteen dice: many a number falls
+  // where the tower in front of it is drawn.
+  const app = boot({ board: { left: 0, top: 0, width: 1000, height: 700 }, panel: { left: 1020, top: 0, width: 272, height: 700 } });
+  const { diceWars } = app.context;
+  const { renderer } = diceWars;
+  startIntoHumanTurn(app);
+  let covered = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    diceWars.app.game = new diceWars.DW.Game(diceWars.DW.generateMap(new diceWars.DW.RNG(seed), { territories: 50 }), { players: 7, rng: new diceWars.DW.RNG(seed), human: 0, maxDice: 16, start: diceWars.DW.START_MAX });
+    renderer.setGame(diceWars.app.game);
+    app.draw();
+    const { stacks } = renderer;
+    for (let i = 0; i < stacks.length; i++) {
+      const { tag } = stacks[i];
+      const [x, y] = [tag.x + tag.w / 2, tag.y + tag.h / 2];
+      const over = stacks.slice(i + 1).some((tower) => tower.cubes.some(([cx, cy, a]) => Math.abs(cx - x) < a && cy - a / 2 < y && y < cy + 1.5 * a));
+      if (!over) continue;
+      covered++;
+      const [px, py] = renderer.onBoard(x, y);
+      assert.equal(renderer.territoryAt(px, py), stacks[i].id, `seed ${seed}: the number of territory ${stacks[i].id} answers for itself, though a tower in front is drawn over it`);
+    }
+  }
+  assert.ok(covered > 10, `the board had ${covered} numbers where a tower in front is drawn`);
 });
 
 test('a menu sheet standing beside the board hides a width of it, and the island on show is laid out in what is left', () => {
