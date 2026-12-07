@@ -98,13 +98,15 @@ body {
   min-height: 0;
 }
 
+/* The canvas is a map of its own: a finger or two move and enlarge it, so the
+   browser must not take a gesture for its own and cancel it. */
 .board canvas {
   position: absolute;
   inset: 0;
   display: block;
   width: 100%;
   height: 100%;
-  touch-action: manipulation;
+  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -470,6 +472,13 @@ body {
   .btn { padding: 7px 9px; font-size: 14px; }
 }
 
+/* From a phone's width up to a desktop's, the title has no room in the top bar
+   beside the controls: with it, in Russian, the bar runs off the edge of a tablet
+   held upright, and the browser shrinks the whole page to fit it. */
+@media (min-width: 701px) and (max-width: 959px) {
+  .brand { display: none; }
+}
+
 /* The smallest phones cannot fit the main action and all the small buttons on
    one row: Menu drops down beside the speeds, where it fits. */
 @media (max-width: 359px) and (orientation: portrait) {
@@ -498,10 +507,48 @@ body {
   #lang { display: none; }
   #speed { order: 5; flex: none; }
   #speed .btn { flex: 0 0 auto; padding: 4px 7px; }
+
+  /* Sideways, the board also takes the whole height under the top bar, and the
+     side panel stands in a column beside it: a strip of board across the screen
+     left the island little more than a thumbnail. The players are a close list
+     without the legend, since the column is short and the throw needs its lower
+     half, and the throw's two sides are stacked. */
+  .app {
+    grid-template-columns: minmax(0, 1fr) clamp(190px, 34vw, 280px);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: "top top" "board side";
+  }
+
+  .side { border-top: 0; border-left: 1px solid var(--line); }
+
+  .players {
+    flex: 0 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px;
+    overflow: auto;
+  }
+
+  .player { gap: 6px; padding: 2px 8px; font-size: 12px; }
+  .player__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .player__stock:not(:empty) { position: static; margin-left: 4px; padding: 0 6px; }   /* at the end of the row, not over the player above */
+
+  .legend { display: none; }
+
+  .throw { padding: 6px 10px 4px; }
+  .throw__side { flex: 1 1 100%; }       /* attack above defence */
 }
 
+.hint__touch { display: none; }    /* a finger moves the map; that is said only where there is one */
+
+/* On a touch screen the hint keeps to one line, of the map alone: the status
+   line already says what to tap, a phone's board has no height to spare, and
+   there is no E to press nor wheel to scroll. */
 @media (hover: none) {
-  .hint__keys { display: none; }    /* nothing to press E on */
+  .hint__tap,
+  .hint__keys,
+  .hint__map { display: none; }
+  .hint__touch { display: inline; }
 }
 
 /* ---- controls ---- */
@@ -602,11 +649,16 @@ body {
      instead, which the overlays keep clear. */
   .overlay { padding-top: 64px; }
   .is-dialog .score { position: fixed; }
+
+  /* The start sheet lies across the lower screen and takes what room it needs,
+     short of a third of the height: the island on show keeps that, and a sheet
+     too tall for the rest scrolls over its buttons. */
+  .overlay--menu { padding-top: max(64px, 33dvh); }
 }
 
 /* Small phones: a more compact sheet, again so that the island keeps some board. */
 @media (max-width: 959px) and (max-height: 640px) {
-  .overlay--menu { padding: 60px 10px 10px; }
+  .overlay--menu { padding: max(60px, 33dvh) 10px 10px; }
   .overlay--menu .panel { padding: 14px; }
   .overlay--menu .panel__title { margin-bottom: 6px; font-size: 20px; }
   .overlay--menu .panel__lead { display: none; }
@@ -646,24 +698,53 @@ body {
   .overlay--menu .scale { display: none; }
 }
 
-/* A phone held sideways: the sheet is short and wide too, so its settings sit
-   three to a row with the title beside the players, the rules and the names
-   under the tracks give way, and Start stays on the screen. */
+/* A phone held sideways: on the start screen the sheet stands in a column at
+   the right edge, its settings two to a row, with the rules and the names under
+   the tracks given way, and the island on show has the rest of the screen to
+   itself. The pause menu takes the same column, lying over the board. */
 @media (max-width: 959px) and (max-height: 480px) and (orientation: landscape) {
-  .overlay--menu .panel { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 16px; padding: 8px 16px; }
-  .overlay--menu .panel__title { order: 0; align-self: end; margin-bottom: 2px; font-size: 18px; }
-  .overlay--menu .panel__title .brand__die { display: none; }
+  /* The board has the screen to itself. The side keeps a place in the grid of no
+     width, since the menu lives inside it. */
+  .app.is-start {
+    grid-template-columns: minmax(0, 1fr) 0;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "board side";
+  }
+  .app.is-start .side { border: 0; }
+  .app.is-start .side > .players,
+  .app.is-start .side > .throw,
+  .app.is-start .side > .log { display: none; }
+
+  .overlay--menu {
+    place-items: stretch end;
+    padding: 0;
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .app:not(.is-start) .overlay--menu { background: rgba(5, 13, 21, 0.35); }   /* the pause menu lies over a game in hand */
+
+  .overlay--menu .panel {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-content: start;
+    column-gap: 14px;
+    width: min(380px, 60vw);
+    max-height: 100%;
+    padding: 10px 14px;
+    border: 0;
+    border-left: 1px solid var(--line);
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .overlay--menu .panel__title { grid-column: 1 / -1; margin-bottom: 4px; font-size: 18px; }
   .overlay--menu .field { margin-bottom: 6px; }
+  .overlay--menu .field__label { margin-bottom: 2px; font-size: 13px; }
   .overlay--menu .fields--pair,
-  .overlay--menu .fields--scales { display: contents; }      /* every slider is a column of its own */
-  .overlay--menu .field--players { grid-column: span 2; order: 1; }
-  .overlay--menu .field--language { order: 2; }
-  .overlay--menu .field--size { order: 3; }
-  .overlay--menu .field--stack { order: 4; }
-  .overlay--menu .field--opening { order: 5; }
-  .overlay--menu .field--terrain { order: 6; }
-  .overlay--menu .field--placement { order: 7; }
-  .overlay--menu .panel__actions { grid-column: 1 / -1; order: 8; }
+  .overlay--menu .fields--scales { display: contents; }      /* every slider is a cell of its own */
+  .overlay--menu .field--players { grid-column: 1 / -1; }
+  .overlay--menu .panel__actions { grid-column: 1 / -1; }
   .overlay--menu .scale,
   .overlay--menu .rules { display: none; }
 }

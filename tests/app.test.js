@@ -81,6 +81,7 @@ class FakeElement {
   }
   getBoundingClientRect() { return this.rect || rect({ left: 0, top: 0, width: 1000, height: 700 }); }
   focus() {}
+  setPointerCapture() {}
   getContext() { return this.context2d || (this.context2d = fakeContext()); }
 }
 
@@ -140,7 +141,7 @@ function boot(options = {}) {
       getItem: (key) => (Object.hasOwn(stored, key) ? stored[key] : null),
       setItem: (key, value) => saved.set(key, value),
     },
-    matchMedia: () => ({ matches: options.reducedMotion === true }),
+    matchMedia: (query) => ({ matches: query === '(pointer: coarse)' ? options.touch === true : options.reducedMotion === true }),
     ResizeObserver: class { observe() {} },
     addEventListener() {},
   };
@@ -149,7 +150,7 @@ function boot(options = {}) {
   const context = vm.createContext(sandbox);
 
   // Where the board and the menu panel sit on the page: a desktop by default,
-  // with the menu in a column beside the board.
+  // with the menu in a column beside the board. `touch` is a screen one taps.
   const boardBox = options.board || { left: 0, top: 0, width: 1008, height: 720 };
   document.getElementById('board').rect = rect(boardBox);
   document.getElementById('menu-panel').rect = rect(options.panel || { left: 1020, top: 0, width: 272, height: 720 });
@@ -1722,4 +1723,328 @@ test('the offer is worded in both languages', () => {
   }
   for (const id of ['offer-title', 'offer-take', 'offer-stay']) assert.ok(page.includes(`id="${id}"`), `${id} is there for the page script`);
   assert.match(page, /data-i18n="rules[.]7"/, 'and the rules tell of it');
+});
+
+// ---- the map: enlarged and moved ----
+
+/** A territory's spot on the board, as the camera has it: the centre of the cell its dice stand on. */
+function spotOf(app, id) {
+  const { renderer } = app.context.diceWars;
+  const cell = game(app).territories[id].centre;
+  const [x, y] = renderer.onBoard(renderer.centres[cell * 2], renderer.centres[cell * 2 + 1]);
+  return { clientX: x, clientY: y };
+}
+
+/** Puts a known island on the board of a booted page, wherever the game stands. */
+function layIsland(app, seed) {
+  const { diceWars } = app.context;
+  diceWars.app.game = new diceWars.DW.Game(diceWars.DW.generateMap(new diceWars.DW.RNG(seed)), { players: 7, rng: new diceWars.DW.RNG(seed), human: 0 });
+  diceWars.renderer.setGame(diceWars.app.game);
+  return diceWars.renderer;
+}
+
+/** The island's extent on the board, dice and number tags included: left, top, right, bottom. */
+function reachOf(renderer) {
+  const [left, top] = renderer.onBoard(renderer.frame[0], renderer.frame[1]);
+  const [right, bottom] = renderer.onBoard(renderer.frame[2], renderer.frame[3]);
+  return [left, top, right, bottom];
+}
+
+const nearly = (a, b) => Math.abs(a - b) < 1e-6;
+
+test('the wheel enlarges the island about the pointer, from the whole of it to six times that', () => {
+  // A board with sea about the island on every side, so that nothing it does is cut short.
+  const app = boot({ board: { left: 0, top: 0, width: 2000, height: 1400 }, panel: { left: 2020, top: 0, width: 272, height: 700 } });
+  const { renderer } = app.context.diceWars;
+  const board = app.el('board');
+  const at = [700, 600];                                       // a point of the board
+  const under = () => renderer.offBoard(at[0], at[1]);         // the point of the island the pointer is over
+  const near = (a, b) => nearly(a[0], b[0]) && nearly(a[1], b[1]);
+  let kept = 0;                                                // how often the wheel was kept from the page
+  const wheel = (deltaY, times, deltaMode = 0) => {
+    for (let i = 0; i < times; i++) board.dispatch('wheel', { deltaY, deltaMode, clientX: at[0], clientY: at[1], preventDefault: () => { kept++; } });
+  };
+  assert.equal(renderer.zoom, 1, 'the island opens fitting the board');
+  const stood = under();
+  wheel(-100, 1);
+  assert.equal(kept, 1, 'the wheel is the board\'s own: the page is neither scrolled nor enlarged by the browser');
+  assert.ok(Math.abs(renderer.zoom - Math.exp(0.15)) < 1e-12, 'a notch enlarges the island by a sixth of itself');
+  assert.ok(near(under(), stood), 'which does not stir under the pointer');
+  wheel(100, 1);
+  assert.ok(Math.abs(renderer.zoom - 1) < 1e-9 && near(under(), stood), 'a notch back undoes it exactly');
+  wheel(-3, 1, 1);
+  assert.ok(Math.abs(renderer.zoom - Math.exp(0.15)) < 1e-12, 'a notch told in three lines counts for as much');
+  wheel(-1, 1, 2);
+  assert.ok(Math.abs(renderer.zoom - Math.exp(0.3)) < 1e-12, 'and one told in a page');
+  wheel(-100, 60);
+  assert.equal(renderer.zoom, 6, 'and no larger than six times the island');
+  wheel(100, 120);
+  assert.ok(Math.abs(renderer.zoom - 1) < 1e-9, 'nor smaller than the whole of it');
+  let [left, top, right, bottom] = reachOf(renderer);
+  assert.ok(left >= -1e-6 && top >= -1e-6 && right <= 2000 + 1e-6 && bottom <= 1400 + 1e-6, 'whole, it lies on the board');
+
+  // The island on show can be enlarged too. A game begins with the view the board opens on.
+  startIntoHumanTurn(app);
+  assert.ok(Math.abs(renderer.zoom - 1) < 1e-9, 'a game begins on the whole island');
+  wheel(-100, 6);
+  assert.ok(renderer.zoom > 2.4, 'enlarged in play');
+  app.el('menu').dispatch('click');
+  app.el('start').dispatch('click');                           // the same island, from the start
+  app.runUntilIdle();
+  assert.ok(Math.abs(renderer.zoom - 1) < 1e-9 && renderer.panX === 0, 'and the next game opens on the whole island again');
+});
+
+test('the map is moved by dragging with the right button or with the wheel pressed, and never out of reach', () => {
+  const app = boot({ board: { left: 0, top: 0, width: 1000, height: 700 }, panel: { left: 1020, top: 0, width: 272, height: 700 } });
+  const { renderer, view } = app.context.diceWars;
+  startIntoHumanTurn(app);
+  const board = app.el('board');
+  const held = () => [renderer.zoom, renderer.panX, renderer.panY];
+  const wheel = (times) => {
+    for (let i = 0; i < times; i++) board.dispatch('wheel', { deltaY: -100, deltaMode: 0, clientX: 500, clientY: 350 });
+  };
+  const drag = (button, from, to) => {
+    board.dispatch('pointerdown', { pointerId: 7, pointerType: 'mouse', button, clientX: from[0], clientY: from[1] });
+    board.dispatch('pointermove', { pointerId: 7, pointerType: 'mouse', button, clientX: to[0], clientY: to[1] });
+    board.dispatch('pointerup', { pointerId: 7, pointerType: 'mouse', button, clientX: to[0], clientY: to[1] });
+  };
+  const whole = () => {
+    const [left, top, right, bottom] = reachOf(renderer);
+    return left >= -1e-6 && top >= -1e-6 && right <= 1000 + 1e-6 && bottom <= 700 + 1e-6;
+  };
+
+  drag(2, [500, 350], [-9000, -9000]);
+  assert.ok(whole(), 'the whole island may be shifted in the sea about it, but no part of it leaves the board');
+  drag(1, [500, 350], [9000, 9000]);
+  assert.ok(whole(), 'the same with the wheel pressed');
+  assert.equal(view.selected, -1, 'and neither picks a territory');
+
+  board.dispatch('pointerdown', { pointerId: 8, pointerType: 'mouse', button: 2, clientX: 500, clientY: 350 });
+  assert.equal(board.style.cursor, 'grabbing', 'while the button is held, the cursor says the map is being dragged');
+  board.dispatch('pointermove', { pointerId: 8, pointerType: 'mouse', button: 2, clientX: 510, clientY: 350 });
+  assert.equal(view.hover, -1, 'and no territory is marked under it meanwhile');
+  board.dispatch('pointerup', { pointerId: 8, pointerType: 'mouse', button: 2, clientX: 510, clientY: 350 });
+  assert.equal(board.style.cursor, 'default', 'then the cursor is let go of');
+
+  wheel(6);                                                    // enlarged: there is island beyond the board's edges now
+  const enlarged = held();
+  assert.ok(enlarged[0] > 2, 'the island is well enlarged');
+  drag(2, [500, 350], [560, 390]);
+  assert.ok(nearly(renderer.zoom, enlarged[0]) && nearly(renderer.panX, enlarged[1] + 60) && nearly(renderer.panY, enlarged[2] + 40),
+    'the map follows the right button');
+  drag(1, [500, 350], [470, 300]);
+  assert.ok(nearly(renderer.panX, enlarged[1] + 30) && nearly(renderer.panY, enlarged[2] - 10), 'and the wheel pressed');
+
+  // However far it is dragged, a third of the board goes on showing island.
+  drag(2, [500, 350], [-9000, -9000]);
+  let [left, top, right, bottom] = reachOf(renderer);
+  assert.ok(right >= 1000 / 3 - 1e-6 && bottom >= 700 / 3 - 1e-6, 'dragged away up and to the left');
+  drag(1, [500, 350], [9000, 9000]);
+  [left, top, right, bottom] = reachOf(renderer);
+  assert.ok(left <= 1000 - 1000 / 3 + 1e-6 && top <= 700 - 700 / 3 + 1e-6, 'and away down and to the right');
+
+  let stopped = 0;
+  board.dispatch('contextmenu', { preventDefault: () => { stopped++; } });
+  board.dispatch('mousedown', { button: 1, preventDefault: () => { stopped++; } });
+  assert.equal(stopped, 2, 'the right button brings up no menu of the browser\'s, and the wheel pressed starts no scroll');
+  board.dispatch('mousedown', { button: 0, preventDefault: () => { stopped++; } });
+  assert.equal(stopped, 2, 'a click is left to the browser');
+});
+
+test('on a touch screen a finger moves the map, two fingers enlarge it, and a touch that stays put is a tap', () => {
+  // The board lies 100 pixels below the top of the page, and the touches are told in page coordinates.
+  const app = boot({ touch: true, board: { left: 0, top: 100, width: 390, height: 700 }, panel: { left: 0, top: 400, width: 390, height: 400 } });
+  const { renderer, view } = app.context.diceWars;
+  startIntoHumanTurn(app);
+  layIsland(app, 3);
+  app.draw();
+  const board = app.el('board');
+  const touch = (type, id, [x, y]) => board.dispatch(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y + 100 });
+  const held = () => [renderer.zoom, renderer.panX, renderer.panY];
+  const near = (a, b) => a.every((n, i) => nearly(n, b[i]));
+  const g = game(app);
+  const answers = (id) => {
+    const spot = spotOf(app, id);
+    return renderer.territoryAt(spot.clientX, spot.clientY) === id;
+  };
+  const mine = g.territoriesOf(g.current).find((id) => g.dice[id] >= 2 && answers(id));
+  assert.ok(mine != null, 'a territory of yours to tap');
+  const spot = spotOf(app, mine);
+  const at = [spot.clientX, spot.clientY];
+  const opened = held();
+
+  touch('pointerdown', 1, at);
+  assert.equal(view.selected, -1, 'nothing is picked until the finger lifts: it may yet be off to move the map');
+  touch('pointerup', 1, at);
+  assert.equal(view.selected, mine, 'a touch that stays put is a tap');
+  assert.ok(near(held(), opened), 'and moves nothing');
+  const waver = [at[0] + 4, at[1] - 3];
+  touch('pointerdown', 1, at);
+  touch('pointermove', 1, waver);
+  assert.equal(view.selected, mine, 'a finger that wavers a little has not begun a drag');
+  touch('pointerup', 1, waver);
+  assert.equal(view.selected, -1, 'and still taps: the same territory again lets it go');
+  assert.ok(near(held(), opened), 'the map has not moved');
+  touch('pointerdown', 1, at);
+  touch('pointercancel', 1, at);                              // the browser took the gesture back
+  assert.equal(view.selected, -1, 'a touch taken back taps nothing');
+
+  // Two fingers enlarge the island about their middle, and pick nothing.
+  const middle = [195, 350];
+  const stood = renderer.offBoard(middle[0], middle[1]);
+  const before = held();
+  touch('pointerdown', 1, [145, 350]);
+  touch('pointerdown', 2, [245, 350]);
+  touch('pointermove', 1, [115, 350]);
+  touch('pointermove', 2, [275, 350]);
+  const pinched = held();
+  assert.ok(pinched[0] > before[0] * 1.5, 'parting, they enlarge it');
+  const [sx, sy] = renderer.offBoard(middle[0], middle[1]);
+  assert.ok(nearly(sx, stood[0]) && nearly(sy, stood[1]), 'about the middle of them: the island does not stir there');
+  assert.equal(view.selected, -1, 'and pick nothing');
+
+  // The finger left behind goes on to move the map, as a finger does.
+  touch('pointerup', 1, [115, 350]);
+  const afterLift = held();
+  touch('pointermove', 2, [295, 350]);
+  assert.ok(near(held(), [afterLift[0], afterLift[1] + 20, afterLift[2]]), 'the finger left behind carries the map');
+  touch('pointerup', 2, [295, 350]);
+  assert.equal(view.selected, -1, 'and picks nothing');
+
+  // A finger that travels carries the map from where it set out, and is no tap.
+  const from = held();
+  touch('pointerdown', 3, [200, 500]);
+  touch('pointermove', 3, [205, 503]);                        // too little to be a drag yet
+  assert.ok(near(held(), from), 'a finger that has barely travelled has moved nothing');
+  touch('pointermove', 3, [260, 500]);
+  assert.ok(near(held(), [from[0], from[1] + 60, from[2]]), 'and one that travels carries the map from where it set out');
+  touch('pointerup', 3, [260, 500]);
+  assert.equal(view.selected, -1, 'and is no tap');
+
+  // Two fingers closing make it smaller, and no smaller than the whole island.
+  const large = held();
+  touch('pointerdown', 1, [60, 350]);
+  touch('pointerdown', 2, [330, 350]);
+  for (const spread of [200, 120, 40, 10]) {
+    touch('pointermove', 1, [195 - spread / 2, 350]);
+    touch('pointermove', 2, [195 + spread / 2, 350]);
+  }
+  assert.ok(renderer.zoom < large[0] && Math.abs(renderer.zoom - 1) < 1e-9, 'closed, they bring it back to the whole island, and no smaller');
+  touch('pointerup', 1, [190, 350]);
+  touch('pointerup', 2, [200, 350]);
+  assert.equal(view.selected, -1, 'and nothing was picked along the way');
+});
+
+test('on a touch screen the island in play fills the board it is given, as far as a third larger and never so far that a die or a tag is cut off; with a mouse it fits the board', () => {
+  const upright = { board: { left: 0, top: 100, width: 360, height: 347 }, panel: { left: 0, top: 247, width: 360, height: 400 } };
+  const sideways = { board: { left: 0, top: 54, width: 564, height: 336 }, panel: { left: 184, top: 54, width: 380, height: 336 } };
+  const finger = boot({ ...upright, touch: true });
+  const mouse = boot(upright);
+  const fills = (app) => app.context.diceWars.renderer.fill;
+  assert.equal(fills(finger), false, 'the island on show is seen whole, on a touch screen too');
+  assert.equal(fills(mouse), false);
+  startIntoHumanTurn(finger);
+  startIntoHumanTurn(mouse);
+  assert.equal(fills(finger), true, 'in play a touch screen opens on the island filling the board');
+  assert.equal(fills(mouse), false, 'and a mouse on the island fitting it');
+
+  /** The island's land as wide as it is drawn on the board. */
+  const land = (renderer) => {
+    const side = renderer.s * renderer.zoom;
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    for (const cell of renderer.landCells) {
+      const [x] = renderer.onBoard(renderer.centres[cell * 2], renderer.centres[cell * 2 + 1]);
+      x0 = Math.min(x0, x - side);
+      x1 = Math.max(x1, x + side);
+    }
+    return x1 - x0;
+  };
+  for (const [name, screen, width, height] of [['upright', upright, 360, 347], ['sideways', sideways, 564, 336]]) {
+    const hand = boot({ ...screen, touch: true });
+    startIntoHumanTurn(hand);
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const renderer = layIsland(hand, seed);
+      assert.equal(renderer.zoom, renderer.fillZoom, `${name}, seed ${seed}: enlarged by as much as fills the board`);
+      assert.ok(renderer.zoom >= 1 && renderer.zoom <= 1.3 + 1e-9, `${name}, seed ${seed}: no less than the fit, and at most a third more (${renderer.zoom})`);
+      const [, top, , bottom] = reachOf(renderer);
+      const spare = 2 * renderer.margin;
+      assert.ok(top >= -1e-6 && bottom <= height + 1e-6, `${name}, seed ${seed}: no die or number tag is cut off at the top or the bottom (${top.toFixed(0)} to ${bottom.toFixed(0)})`);
+      assert.ok(Math.abs(renderer.zoom - 1.3) < 1e-12 || land(renderer) >= width - spare - 1 || bottom - top >= height - spare - 1,
+        `${name}, seed ${seed}: as far as a third larger, or until it fills the board (${land(renderer).toFixed(0)} wide on a board of ${width})`);
+    }
+  }
+});
+
+test('a menu sheet standing beside the board hides a width of it, and the island on show is laid out in what is left', () => {
+  const screen = { left: 0, top: 0, width: 640, height: 360 };
+  const hidden = (app) => {
+    const { renderer } = app.context.diceWars;
+    return [renderer.aside, renderer.cover];
+  };
+  const beside = (top) => boot({ board: screen, panel: { left: 260, top, width: 380, height: 360 }, touch: true });
+  const app = beside(0);
+  assert.deepEqual(hidden(app), [380, 0], 'a sheet the height of the board, at its side');
+  assert.equal(app.el('menu-overlay').getAttribute('aria-modal'), 'true', 'over the board, it is a dialog');
+  assert.equal(app.context.diceWars.renderer.zoom, 1, 'the island on show is seen whole');
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const renderer = layIsland(app, seed);
+    app.draw();
+    assert.ok(renderer.s >= 2, `seed ${seed}: the island is laid out`);
+    for (const tower of renderer.stacks) {
+      assert.ok(tower.x >= 0 && tower.x + tower.w <= 260, `seed ${seed}: tower ${tower.id} is clear of the sheet`);
+      assert.ok(tower.y >= 0 && tower.tag.y + tower.tag.h <= 360, `seed ${seed}: and on the board`);
+    }
+  }
+  assert.deepEqual(hidden(beside(10)), [380, 0], 'known for what it is while still rising into place, a little low');
+  assert.deepEqual(hidden(boot({ board: screen, panel: { left: 0, top: 200, width: 640, height: 160 } })), [0, 160], 'one lying across the board hides a height of it');
+  assert.deepEqual(hidden(boot({ board: screen, panel: { left: 0, top: 0, width: 640, height: 360 } })), [0, 360], 'and one lying over all of it, all of it');
+});
+
+test('when nothing moves but the score, the island stands where the player has put it', () => {
+  // On a phone the score steps up to the screen's corner under a sheet or a dialog, and the island is laid out afresh for it.
+  const app = boot({ touch: true, score: { width: 96, height: 34 }, board: { left: 0, top: 100, width: 390, height: 480 }, panel: { left: 0, top: 280, width: 390, height: 300 } });
+  const { renderer } = app.context.diceWars;
+  startIntoHumanTurn(app);
+  const board = app.el('board');
+  for (let i = 0; i < 5; i++) board.dispatch('wheel', { deltaY: -100, deltaMode: 0, clientX: 200, clientY: 300 });
+  board.dispatch('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 2, clientX: 200, clientY: 300 });
+  board.dispatch('pointermove', { pointerId: 1, pointerType: 'mouse', button: 2, clientX: 250, clientY: 300 });
+  board.dispatch('pointerup', { pointerId: 1, pointerType: 'mouse', button: 2, clientX: 250, clientY: 300 });
+  const stood = plain(renderer.pose());
+  assert.ok(stood.size > renderer.s * 1.3, 'the island is enlarged, and moved');
+  const inCorner = renderer.keepClear;
+  assert.deepEqual(plain(inCorner), { left: 10, top: 10, right: 106, bottom: 44 });
+  const stands = () => {
+    const pose = renderer.pose();
+    return nearly(pose.size, stood.size) && nearly(pose.x, stood.x) && nearly(pose.y, stood.y);
+  };
+  renderer.keepClearOf({ left: 10, top: -90, right: 106, bottom: -56 });     // the score up in the screen's corner, over the top bar
+  assert.ok(stands(), 'the island stands where it was with the score gone from its corner');
+  renderer.keepClearOf(inCorner);
+  assert.ok(stands(), 'and when the score comes back');
+});
+
+test('how the map is enlarged and moved is told in both languages, for a finger as well as a mouse', () => {
+  const app = boot();
+  const { DW } = app.context;
+  const keys = ['hint.map', 'hint.touch', 'board.aria'];
+  const words = (code) => {
+    DW.setLang(code);
+    return keys.map((key) => DW.t(key));
+  };
+  const english = words('en');
+  const russian = words('ru');
+  keys.forEach((key, i) => {
+    assert.notEqual(english[i], key, `${key} in English`);
+    assert.notEqual(russian[i], key, `${key} in Russian`);
+    assert.notEqual(english[i], russian[i]);
+  });
+  const page = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  for (const part of ['hint.map', 'hint.touch']) {
+    assert.equal(page.split(`data-i18n="${part}"`).length, 2, `the hint's ${part} follows the language`);
+  }
+  assert.match(page, /data-i18n-aria="board[.]aria"/, 'and so does what the map is called for reading aloud');
+  const style = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
+  assert.match(style, /\.board canvas \{[^}]*touch-action:\s*none/, 'the browser leaves a gesture on the map to the game');
 });

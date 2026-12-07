@@ -28,7 +28,7 @@
     </header>
 
     <main class="board">
-      <canvas id="board" aria-label="Map of the island"></canvas>
+      <canvas id="board" aria-label="Map of the island" data-i18n-aria="board.aria"></canvas>
       <p class="score" id="score-badge" data-i18n-title="score.hint"><span data-i18n="score">Score</span><b id="score-total">0</b></p>
     </main>
 
@@ -122,7 +122,7 @@
       </div>
     </aside>
 
-    <p class="hint" id="hint"><span data-i18n="hint">Click one of your territories, then a neighbouring enemy.</span> <span class="hint__keys" data-i18n="hint.keys">E ends your turn.</span></p>
+    <p class="hint" id="hint"><span class="hint__tap" data-i18n="hint">Click one of your territories, then a neighbouring enemy.</span> <span class="hint__map" data-i18n="hint.map">Scroll to zoom; drag with the right button to move the map.</span> <span class="hint__keys" data-i18n="hint.keys">E ends your turn.</span> <span class="hint__touch" data-i18n="hint.touch">Drag to move the map; pinch to zoom.</span></p>
   </div>
 
   <div class="overlay" id="result-overlay" role="dialog" aria-modal="true" aria-labelledby="result-title" hidden>

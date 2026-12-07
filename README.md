@@ -20,6 +20,8 @@ Conquer an island one dice roll at a time. Every territory holds a pack of dice:
 
 Keyboard: **E** ends your turn, **Esc** deselects a territory or declines the offer.
 
+The map need not fit the board. **Scroll** to enlarge it about the pointer, from the whole island to six times that, and **drag with the right button** (or with the wheel itself pressed) to move it. On a touch screen a finger drags the map and two fingers enlarge it; a touch that stays put is a tap. A new game opens on the board's starting view again.
+
 ![A picked territory, the targets lit, and the last roll in the side panel](docs/battle.png)
 
 ## Features
@@ -29,6 +31,7 @@ Keyboard: **E** ends your turn, **Esc** deselects a territory or declines the of
 - **Three speeds.** **Normal**, **Fast** and **Fastest**, in the top bar and switched at any moment. A throw takes under two seconds on Normal and a fraction of one on Fastest.
 - **A swift end.** Once you hold two thirds of the territories and two thirds of the dice, a window offers to take the rest of the island for you. The throws come quick, one after another, each one won and each one scored, and end in the usual victory.
 - **Islands with character.** A new island every game, in many shapes: lobes joined by narrow necks, peninsulas, bays and inlets, and lakes in the middle of the land.
+- **A map you can zoom and move.** The wheel enlarges the island about the pointer, up to six times; the right button, or the wheel itself pressed, drags it; on a touch screen a finger drags it and a pinch enlarges it. It can never be moved out of reach. On a touch screen the island in play opens filling its board, as far as a third larger than a fit of the whole island and never so far that a die or a number tag is cut off, since a phone's board is small; with a mouse it opens whole.
 - **A score that carries over.** It goes up by 1 for each territory you take and down by 1 for each one you lose, and is kept from game to game. The **Score** badge stays in the corner of the board from the start screen to the result.
 - **Dice you can count.** Each territory shows its dice as small three-dimensional dice, in packs of up to four, stacked as many packs high as the limit needs: two for the usual eight, four for sixteen. The number stands on a tag in front.
 - **Fireworks for a win.** Take the whole island and rockets go up around the result screen, bursting into balls, rings and golden willows, each with its whistle and thump, and ending in a salvo. The show lasts about twenty seconds and then the sky clears.
@@ -37,7 +40,7 @@ Keyboard: **E** ends your turn, **Esc** deselects a territory or declines the of
 - 2 to 8 players: you against the classic computer opponent, which never attacks with fewer dice and gangs up on a runaway leader
 - English and Russian interface, following your browser language (change it on the start screen or with the **RU / EN** button)
 - Sound effects synthesised in the browser, with a mute button
-- Mouse and touch input, with a layout that adapts from phones to desktops
+- Mouse and touch input, with a layout that adapts from phones to desktops. On a phone held sideways the board takes the whole height under the top bar, with the players and the throw in a column beside it, and the start sheet stands at the right with the island on show at the left; held upright, the sheet takes the lower two thirds of the start screen and the island the rest.
 - Your score and settings are remembered between visits by your browser
 
 ![The window that offers to take the rest of the island](docs/offer.png)
@@ -49,6 +52,10 @@ Keyboard: **E** ends your turn, **Esc** deselects a territory or declines the of
 ![A maze of corridors at terrain 5, dealt in groups, and a game under way on it](docs/maze.png)
 
 ![A game with a limit of sixteen dice: towers of three packs and more, and a throw of ten dice against seven](docs/towers.png)
+
+![A phone held sideways, in play: the board takes the height, with the players and the throw in a column beside it](docs/phone.png)
+
+![A phone held sideways, on the start screen: the island on show at the left, the sheet at the right](docs/phone-start.png)
 
 ## Run it locally
 
@@ -75,7 +82,7 @@ npm test
 | `js/i18n.js` | Interface text in English and Russian |
 | `js/settings.js` | What the browser keeps from one visit to the next: the settings and the score |
 | `js/audio.js` | Sound |
-| `js/render.js` | Canvas drawing: the island, the dice and the highlights |
+| `js/render.js` | Canvas drawing: the island, the dice and the highlights, and the camera that enlarges and moves them |
 | `js/table.js` | The side panel: the throw on show and the log |
 | `js/fireworks.js` | The fireworks for a win |
 | `js/main.js` | Game flow and interface wiring |

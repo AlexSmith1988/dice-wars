@@ -34,6 +34,10 @@
 
   const canvas = $('board');
   const renderer = new DW.Renderer(canvas);
+  // On a touch screen the island in play opens filling the board it is given, as far as a third larger than a fit of
+  // the whole island and never so far that a die or a number tag is cut off: there the board is small, and a map
+  // that fits it whole is a small map. With a mouse the island opens fitting the board.
+  const touch = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   const sound = new DW.Sound();
   // A win is celebrated with fireworks around the result panel, to the sound of each rocket.
   const fireworks = new DW.Fireworks($('fireworks'));
@@ -383,28 +387,47 @@
 
   // ---- the menu, the island on show and the game ----
 
-  /** On a phone the menu is a sheet across the lower board: how much of the board it hides. */
+  /**
+   * On a phone the menu is a sheet over part of the board, and the island on
+   * show keeps out from under it: how much of the board the sheet hides. One
+   * lying across the board hides a height of it, one standing beside it a width.
+   */
   function hiddenBehindMenu() {
     const panel = $('menu-panel').getBoundingClientRect();
     const board = canvas.getBoundingClientRect();
-    const across = panel.left < board.left + board.width && panel.right > board.left;
-    const down = Math.min(panel.top + panel.height, board.top + board.height) - Math.max(panel.top, board.top);
-    return across && down > 0 ? Math.round(down) : 0;
+    const across = Math.min(panel.right, board.right) - Math.max(panel.left, board.left);
+    const down = Math.min(panel.bottom, board.bottom) - Math.max(panel.top, board.top);
+    if (across <= 0 || down <= 0) return { aside: 0, cover: 0 };
+    // The sheet is measured while it is still rising into place, that much low
+    // (see `rise` in the style sheet), so one standing beside the board is known
+    // with as much to spare.
+    const beside = panel.top <= board.top + 10 && panel.bottom >= board.bottom && across < board.width;
+    return beside ? { aside: Math.round(across), cover: 0 } : { aside: 0, cover: Math.round(down) };
+  }
+
+  /** Whether the island fills the board or fits it whole. A change lays it out afresh, at the view it opens on. */
+  function setFill(fill) {
+    if (renderer.fill === fill) return;
+    renderer.fill = fill;
+    renderer.w = 0;
   }
 
   /** Keeps the side panel, the start button and the board in step with the menu being open or not. */
   function syncMenu() {
     const open = !$('menu-overlay').hidden;
+    const start = open && !app.paused;
     $('side').classList.toggle('is-menu', open);
-    $('app').classList.toggle('is-start', open && !app.paused);   // the start screen, as opposed to the pause menu
+    $('app').classList.toggle('is-start', start);   // the start screen, as opposed to the pause menu
     $('start').textContent = t(app.paused ? 'restart' : 'start');
     // Only the start screen moves the island out from under the sheet, so that
     // the island on show can be seen and rerolled. The pause sheet simply lies
     // over the board: the game keeps its layout and nothing jumps on resuming.
-    const sheet = open ? hiddenBehindMenu() : 0;
-    renderer.cover = open && !app.paused ? sheet : 0;
+    const sheet = open ? hiddenBehindMenu() : { aside: 0, cover: 0 };
+    renderer.aside = start ? sheet.aside : 0;
+    renderer.cover = start ? sheet.cover : 0;
+    setFill(touch && !start);       // in play the island fills the board on a touch screen; the island on show is seen whole
     // Over the board the menu is a dialog in its own right; beside it, it is just part of the page.
-    $('menu-overlay').setAttribute('aria-modal', String(sheet > 0));
+    $('menu-overlay').setAttribute('aria-modal', String(sheet.aside > 0 || sheet.cover > 0));
     placeScore();                   // the score keeps its corner, whatever else moves
     renderer.resize();
     table.setStackLimit(app.game.maxDice);
@@ -766,25 +789,115 @@
     const rect = canvas.getBoundingClientRect();
     return [event.clientX - rect.left, event.clientY - rect.top];
   };
+  const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  // The map need not fit the board: the wheel enlarges it about the pointer,
+  // and it is moved by dragging with the right button or with the wheel itself,
+  // or on a touch screen by dragging a finger, two fingers enlarging it. A
+  // touch that does not travel is a tap on a territory.
+  const fingers = new Map();             // touch pointers on the board: where each is on the board, and on the page
+  let drag = null;                       // the pointer moving the map: where it began, and where the map was
+  let pinch = null;                      // two fingers: how far apart they were, and where between
+  let tap = null;                        // a touch that may yet turn out to be a tap
+  const where = (event) => ({ at: point(event), clientX: event.clientX, clientY: event.clientY });
+
+  const beginDrag = (event, from = event) => {
+    drag = { id: event.pointerId, x: from.clientX, y: from.clientY, panX: renderer.panX, panY: renderer.panY };
+    canvas.setPointerCapture(event.pointerId);
+    view.hover = -1;
+    canvas.style.cursor = 'grabbing';
+    if (from !== event) dragTo(event);                 // a touch already on its way: the map follows from where it set out
+  };
+  const dragTo = (event) => renderer.look(renderer.zoom, drag.panX + event.clientX - drag.x, drag.panY + event.clientY - drag.y);
+
+  /** A second finger lands: from here the two enlarge and carry the island, and no tap is pending. */
+  const beginPinch = () => {
+    const [a, b] = [...fingers.values()].map((finger) => finger.at);
+    pinch = { span: apart(a, b), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 };
+    tap = null;
+    drag = null;
+  };
+
+  function touchMove(event) {
+    if (!fingers.has(event.pointerId)) return;
+    fingers.set(event.pointerId, where(event));
+    const held = [...fingers.values()].map((finger) => finger.at);
+    if (held.length >= 2 && pinch) {
+      const span = apart(held[0], held[1]);
+      const x = (held[0][0] + held[1][0]) / 2;
+      const y = (held[0][1] + held[1][1]) / 2;
+      renderer.moveBy(x - pinch.x, y - pinch.y);        // the island follows the fingers' middle...
+      renderer.zoomBy(span / Math.max(1, pinch.span), x, y);   // ...and takes their distance for its size
+      pinch = { span, x, y };
+    } else if (drag && drag.id === event.pointerId) {
+      dragTo(event);
+    } else if (tap && tap.id === event.pointerId && Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY) > 8) {
+      beginDrag(event, tap);                            // the finger travels: it moves the map, it is not tapping
+    }
+  }
+
+  function lift(event, cancelled) {
+    fingers.delete(event.pointerId);
+    if (drag && drag.id === event.pointerId) {
+      drag = null;
+      canvas.style.cursor = 'default';
+    }
+    if (fingers.size < 2) pinch = null;
+    // One finger left of a pinch goes on to move the map, as a finger does.
+    const left = [...fingers.entries()][0];
+    if (left) drag = { id: left[0], x: left[1].clientX, y: left[1].clientY, panX: renderer.panX, panY: renderer.panY };
+    if (tap && tap.id === event.pointerId) {
+      tap = null;
+      if (!cancelled && app.phase === 'human') clickTerritory(renderer.territoryAt(...point(event)));
+    }
+  }
 
   canvas.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'touch') {
+      fingers.set(event.pointerId, where(event));
+      if (fingers.size >= 2) beginPinch();
+      else tap = { id: event.pointerId, clientX: event.clientX, clientY: event.clientY };
+      return;
+    }
+    if (event.button === 1 || event.button === 2) return beginDrag(event);   // the wheel itself, or the right button
     if (app.phase !== 'human') return;
     clickTerritory(renderer.territoryAt(...point(event)));
   });
 
   canvas.addEventListener('pointermove', (event) => {
+    if (event.pointerType === 'touch') return touchMove(event);
     const game = app.game;
     let useful = false;
-    if (app.phase === 'human') {
+    if (!drag && app.phase === 'human') {
       const id = renderer.territoryAt(...point(event));
       const mine = id >= 0 && game.owner[id] === game.current && game.dice[id] >= 2;
       useful = mine || (id >= 0 && view.selected >= 0 && game.canAttack(view.selected, id));
     }
     view.hover = useful ? renderer.territoryAt(...point(event)) : -1;
-    canvas.style.cursor = useful ? 'pointer' : 'default';
+    canvas.style.cursor = drag ? 'grabbing' : useful ? 'pointer' : 'default';
+    if (drag && drag.id === event.pointerId) dragTo(event);
   });
 
+  canvas.addEventListener('pointerup', (event) => lift(event, false));
+  canvas.addEventListener('pointercancel', (event) => lift(event, true));   // the browser took the gesture for itself
+  // Should the browser take a held pointer back without a word, the map is let go of all the same.
+  canvas.addEventListener('lostpointercapture', (event) => {
+    if (drag && drag.id === event.pointerId) {
+      drag = null;
+      canvas.style.cursor = 'default';
+    }
+  });
   canvas.addEventListener('pointerleave', () => { view.hover = -1; });
+
+  // The wheel is the board's own: the page has nothing to scroll, and the map is not the browser's to enlarge.
+  canvas.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    // A notch is a hundred pixels, be it told in pixels, in lines (three to a notch) or in pages.
+    const pixels = event.deltaMode === 1 ? 100 / 3 : event.deltaMode === 2 ? 100 : 1;
+    renderer.zoomBy(Math.exp(-event.deltaY * pixels * 0.0015), ...point(event));
+  }, { passive: false });
+  canvas.addEventListener('contextmenu', (event) => event.preventDefault());       // the right button moves the map
+  canvas.addEventListener('mousedown', (event) => { if (event.button === 1) event.preventDefault(); });   // not a scroll of the page either
 
   $('start').addEventListener('click', startGame);
   $('resume').addEventListener('click', resume);

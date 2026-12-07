@@ -54,6 +54,13 @@
   // pack takes: `a` is a little over half the hexagon size.
   const SPAN = 1.75;
   const SPAN_A_PACK = 0.55;
+  // How far the island may be enlarged on the board: from the whole of it to six times that.
+  const ZOOM_LEAST = 1;
+  const ZOOM_MOST = 6;
+// On a touch screen the island opens filling the board it is given, as far as
+// this much larger than a fit of the whole island, and no further than keeps
+// every die and number tag on the board.
+const FILL_MOST = 1.3;
 
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
@@ -147,11 +154,27 @@
 
   const cubeCache = new Map();
 
-  /** Draws one die with its top face centred on (x, y). Dice are painted once and reused. */
+  /**
+   * The sprites painted at a resolution, in a cache that keeps to the last two
+   * resolutions asked for: as the island is enlarged, dice and tags are painted
+   * again at the size they are shown at, and the ones before are let go.
+   */
+  function spritesAt(cache, scale) {
+    let sprites = cache.get(scale);
+    if (!sprites) {
+      if (cache.size >= 2) cache.delete(cache.keys().next().value);
+      sprites = new Map();
+      cache.set(scale, sprites);
+    }
+    return sprites;
+  }
+
+  /** Draws one die with its top face centred on (x, y). Dice are painted once and reused, at the size they are shown at. */
   function drawCube(ctx, x, y, a, skin, top, scale, art) {
     const size = art || a;
-    const key = skin.fill + '|' + top + '|' + Math.round(size * 4) + '|' + scale;
-    let sprite = cubeCache.get(key);
+    const sprites = spritesAt(cubeCache, scale);
+    const key = skin.fill + '|' + top + '|' + Math.round(size * 4);
+    let sprite = sprites.get(key);
     if (!sprite) {
       const px = Math.round(size * 4) / 4;
       const side = px * 2 + 2;
@@ -161,7 +184,7 @@
       const paint = sprite.getContext('2d');
       paint.scale(scale, scale);
       paintCube(paint, px + 1, px / 2 + 1, px, skin, top);
-      cubeCache.set(key, sprite);
+      sprites.set(key, sprite);
     }
     const side = a * 2 + 2;
     ctx.drawImage(sprite, x - a - 1, y - a / 2 - 1, side, side);
@@ -196,8 +219,9 @@
 
   /** How many dice a tower holds, on a dark tag with a rim in the owner's colour. */
   function drawTag(ctx, x, y, text, rim, font, scale) {
-    const key = text + '|' + rim + '|' + font + '|' + scale;
-    let tag = tagCache.get(key);
+    const sprites = spritesAt(tagCache, scale);
+    const key = text + '|' + rim + '|' + font;
+    let tag = sprites.get(key);
     if (!tag) {
       const weight = '700 ' + font + 'px ' + FONT;
       const probe = document.createElement('canvas').getContext('2d');
@@ -221,7 +245,7 @@
       paint.textBaseline = 'middle';
       paint.fillText(text, w / 2, h / 2 + 0.5);
       tag = { sprite, w, h };
-      tagCache.set(key, tag);
+      sprites.set(key, tag);
     }
     ctx.drawImage(tag.sprite, x - tag.w / 2, y, tag.w, tag.h);
     return tag;
@@ -254,6 +278,8 @@
       this.dpr = 1;
       this.cover = 0;              // height hidden behind a menu sheet, for the island to keep clear of
       this.covered = -1;
+      this.aside = 0;              // width hidden behind a sheet at the side of the board
+      this.asided = -1;
       this.a = 6;                  // half the width of one die on this board
       this.font = 11;              // size of the number tags
       this.keepClear = null;       // a patch of the board the island stays out of: where the score is
@@ -261,6 +287,15 @@
       this.packs = 3;              // packs in the game's tallest possible tower
       this.above = 2 + TOP_PACK;   // how far it reaches above its hexagon's centre, in units of `a`
       this.span = SPAN;            // and the room kept beyond the land for it and its tags
+      this.cx = 0;                 // the centre of the part of the board not hidden behind a sheet,
+      this.cy = 0;                 // about which the island is fitted and then enlarged
+      this.zoom = 1;               // how much larger than the fit the island is shown
+      this.panX = 0;               // and how far it is moved from the middle, in board pixels
+      this.panY = 0;
+      this.frame = [0, 0, 0, 0];   // the fitted island's extent, dice and tags included
+      this.fillZoom = 1;           // how large the island would be to fill the board in one direction at least
+      this.fill = false;           // to open on the island filling the board, as on a touch screen
+      this.dirty = false;          // the island wants repainting at the view in hand
     }
 
     setGame(game) {
@@ -291,11 +326,12 @@
       // Even on a low-density screen the board is drawn at twice the resolution:
       // the dice are small and their pips need it.
       const dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
-      if (w === this.w && h === this.h && dpr === this.dpr && this.cover === this.covered) return;
+      if (w === this.w && h === this.h && dpr === this.dpr && this.cover === this.covered && this.aside === this.asided) return;
       this.w = w;
       this.h = h;
       this.dpr = dpr;
       this.covered = this.cover;
+      this.asided = this.aside;
       for (const layer of [this.canvas, this.terrain]) {
         layer.width = Math.round(w * dpr);
         layer.height = Math.round(h * dpr);
@@ -321,7 +357,14 @@
       const margin = Math.max(10, Math.min(this.w, this.h) * 0.04);
       const boxW = maxX - minX + SQRT3;                 // hexagon-size units
       const boxH = maxY - minY + 2 * this.span;       // and room around the land for the dice and their number tags
-      const room = Math.max(80, this.h - this.cover);   // the part of the board not hidden behind a menu
+      const wide = this.w - this.aside;                 // the part of the board not hidden behind a menu
+      const room = Math.max(80, this.h - this.cover);
+      this.cx = wide / 2;                               // the island is fitted about the middle of what is left
+      this.cy = room / 2;
+      this.zoom = 1;                                    // and laid out as it is when it fits
+      this.panX = 0;
+      this.panY = 0;
+      this.margin = margin;
       this.centres = new Float64Array(map.size * 2);
       const place = (s) => {
         this.s = s;
@@ -335,11 +378,13 @@
         const span = this.span;
         const sag = Math.max(0, (BELOW * this.a + 2 + this.tagHeight() + 3) - span * s);
         for (let cell = 0; cell < map.size; cell++) {
-          this.centres[cell * 2] = this.w / 2 - s * (minX + maxX) / 2 + s * map.xy[cell * 2];
+          this.centres[cell * 2] = this.cx - s * (minX + maxX) / 2 + s * map.xy[cell * 2];
           this.centres[cell * 2 + 1] = (room - sag) / 2 - s * (minY + maxY) / 2 + s * map.xy[cell * 2 + 1];
         }
       };
-      let s = Math.max(2, Math.min((this.w - margin * 2) / boxW, (room - margin * 2) / boxH, 34));
+      const across = (wide - margin * 2) / boxW;       // the size the island would be to lie across the board
+      const down = (room - margin * 2) / boxH;          // and to lie down it
+      let s = Math.max(2, Math.min(across, down, 34));
       // Should the island, dice and all, reach under the score in the board's
       // corner, it comes down out of its way. Where the number tags would then
       // leave the board, the island shrinks until there is room; should none
@@ -365,26 +410,148 @@
       }
       this.rim = Math.max(1.4, Math.min(3.4, s * 0.16));
       this.stacks.length = 0;     // everything moves when the scale changes
+      // The island's extent, dice and tags included: what has to stay in reach when the map is moved.
+      const towers = new Set(map.territories.map((territory) => territory.centre));
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const cell of this.landCells) {
+        const x = this.centres[cell * 2];
+        const y = this.centres[cell * 2 + 1];
+        const tower = towers.has(cell);
+        const reach = Math.max(SQRT3 / 2 * s, tower ? (K + 1) * this.a : 0);
+        x0 = Math.min(x0, x - reach);
+        x1 = Math.max(x1, x + reach);
+        y0 = Math.min(y0, y - s - (tower ? this.above * this.a : 0));
+        y1 = Math.max(y1, y + s, tower ? y + BELOW * this.a + 2 + this.tagHeight() : y);
+      }
+      this.frame = [x0, y0, x1, y1];
+      // How much larger the island would be to fill the board in one direction
+      // at least, as far as the whole of it, dice and tags included, still lies
+      // between the board's margins.
+      const fitted = Math.max(2, Math.min(across, down, 34));
+      this.fillZoom = Math.max(1, Math.min(FILL_MOST, Math.max(across, down) / fitted, (room - margin * 2) / Math.max(1, y1 - y0)));
+      this.home();
     }
 
-    /** A patch of the board, in CSS pixels, that the island is kept clear of: the score in its corner. */
+    /**
+     * A point of the fitted island as it stands on the board: enlarged about
+     * the middle of the free board, then moved by the pan.
+     */
+    onBoard(x, y) {
+      return [(x - this.cx) * this.zoom + this.cx + this.panX, (y - this.cy) * this.zoom + this.cy + this.panY];
+    }
+
+    /** The other way round: a point of the board, on the fitted island. */
+    offBoard(px, py) {
+      return [(px - this.cx - this.panX) / this.zoom + this.cx, (py - this.cy - this.panY) / this.zoom + this.cy];
+    }
+
+    /** The transform that shows the fitted island as the board has it, for a context working in board pixels. */
+    lens() {
+      const { dpr, zoom, cx, cy, panX, panY } = this;
+      return [dpr * zoom, 0, 0, dpr * zoom, dpr * (cx + panX - cx * zoom), dpr * (cy + panY - cy * zoom)];
+    }
+
+    /**
+     * The view the board opens on: the whole island, or on a touch screen as
+     * much of the board as it can fill. It comes down out from under the
+     * score as far as the room below it allows, down to the board's edge.
+     */
+    home() {
+      this.zoom = this.fill ? this.fillZoom : 1;
+      this.panX = 0;
+      this.panY = Math.max(0, Math.min(this.underScore(), (this.h - this.cover - 2) - this.lowestTag()));
+      this.settle();
+    }
+
+    /** Shows the island enlarged `zoom` times and moved by (panX, panY), as far as the board allows. */
+    look(zoom, panX, panY) {
+      this.zoom = Math.min(ZOOM_MOST, Math.max(ZOOM_LEAST, zoom));
+      this.panX = panX;
+      this.panY = panY;
+      this.settle();
+    }
+
+    /** Enlarges the island `factor` times more about a point of the board. Returns whether it could. */
+    zoomBy(factor, px, py) {
+      const zoom = Math.min(ZOOM_MOST, Math.max(ZOOM_LEAST, this.zoom * factor));
+      if (zoom === this.zoom) return false;
+      const k = zoom / this.zoom;
+      this.panX = px - this.cx - (px - this.cx - this.panX) * k;
+      this.panY = py - this.cy - (py - this.cy - this.panY) * k;
+      this.zoom = zoom;
+      this.settle();
+      return true;
+    }
+
+    /** Moves the island on the board. */
+    moveBy(dx, dy) {
+      this.look(this.zoom, this.panX + dx, this.panY + dy);
+    }
+
+    /**
+     * Keeps the island from being moved out of reach: an island smaller than
+     * the board stays on it whole, a larger one keeps a third of the smaller
+     * of the two in view either way. The island is repainted at the next frame.
+     */
+    settle() {
+      const slide = (from, to, span) => {
+        const size = to - from;
+        const least = Math.min(span, size) / 3;
+        const low = size <= span ? 0 : least - size;
+        const high = size <= span ? span - size : span - least;
+        return from < low ? low - from : from > high ? high - from : 0;
+      };
+      const [x0, y0, x1, y1] = this.frame;
+      const [left, top] = this.onBoard(x0, y0);
+      const [right, bottom] = this.onBoard(x1, y1);
+      this.panX += slide(left, right, this.w - this.aside);
+      this.panY += slide(top, bottom, this.h - this.cover);
+      this.dirty = true;
+    }
+
+    /**
+     * The island as it stands on the board: the size a hexagon is drawn at,
+     * and where the centre of the map's first cell lies.
+     */
+    pose() {
+      const [x, y] = this.onBoard(this.centres[0], this.centres[1]);
+      return { size: this.s * this.zoom, x, y };
+    }
+
+    /** Shows the island as `pose` has it, as far as the limits on enlarging allow. */
+    adopt(pose) {
+      const zoom = Math.min(ZOOM_MOST, Math.max(ZOOM_LEAST, pose.size / this.s));
+      this.look(zoom, pose.x - (this.centres[0] - this.cx) * zoom - this.cx, pose.y - (this.centres[1] - this.cy) * zoom - this.cy);
+    }
+
+    /**
+     * A patch of the board, in CSS pixels, that the island is kept clear of:
+     * the score in its corner. The island stays where the player has put it, as
+     * long as the board and the room hidden behind a sheet are as they were.
+     */
     keepClearOf(box) {
       const same = (a, b) => Boolean(a) === Boolean(b) && (!a || ['left', 'top', 'right', 'bottom'].every((side) => a[side] === b[side]));
       if (same(this.keepClear, box)) return;
+      const kept = this.game && this.cover === this.covered && this.aside === this.asided ? this.pose() : null;
       this.keepClear = box;
-      this.w = 0;                 // forces a fresh layout
+      this.w = 0;                 // forces a fresh layout, which may fit the island a little differently
       this.resize();
+      if (kept) this.adopt(kept);   // so the island is brought back to where it stood
     }
 
     tagHeight() {
       return Math.round(this.font * 1.2) + 3;
     }
 
-    /** Where the lowest number tag ends: it has to stay on the board. */
+    /** Where the lowest number tag ends on the board: it has to stay on it. */
     lowestTag() {
       let bottom = 0;
       for (const territory of this.game.territories) {
-        bottom = Math.max(bottom, this.centres[territory.centre * 2 + 1] + BELOW * this.a + 2 + this.tagHeight());
+        const [, y] = this.onBoard(this.centres[territory.centre * 2], this.centres[territory.centre * 2 + 1]);
+        bottom = Math.max(bottom, y + (BELOW * this.a + 2 + this.tagHeight()) * this.zoom);
       }
       return bottom;
     }
@@ -396,14 +563,14 @@
     underScore() {
       const box = this.keepClear;
       if (!box) return 0;
-      const { a, s } = this;
+      const { a } = this;
+      const s = this.s * this.zoom;
       const centres = new Set(this.game.territories.map((territory) => territory.centre));
       let push = 0;
       for (const cell of this.landCells) {
-        const x = this.centres[cell * 2];
-        const y = this.centres[cell * 2 + 1];
+        const [x, y] = this.onBoard(this.centres[cell * 2], this.centres[cell * 2 + 1]);
         if (x + SQRT3 / 2 * s <= box.left || x - SQRT3 / 2 * s >= box.right || y + s <= box.top) continue;
-        const top = y - s - (centres.has(cell) ? this.above * a : 0);
+        const top = y - s - (centres.has(cell) ? this.above * a * this.zoom : 0);
         push = Math.max(push, box.bottom + 4 - top);
       }
       return push;
@@ -463,7 +630,11 @@
       ctx.restore();
     }
 
-    /** The island without dice or highlights, cached until ownership changes. */
+    /**
+     * The island without dice or highlights, cached until ownership changes
+     * or the view does. It is painted at the view in hand, so that it stays
+     * sharp however far the island is enlarged.
+     */
     paintTerrain() {
       const ctx = this.terrain.getContext('2d');
       const { w, h, game } = this;
@@ -475,6 +646,7 @@
       ctx.fillStyle = sea;
       ctx.fillRect(0, 0, w, h);
 
+      ctx.setTransform(...this.lens());
       ctx.save();
       ctx.beginPath();
       this.traceCells(ctx, this.landCells);
@@ -518,6 +690,7 @@
         ctx.stroke();
         ctx.restore();
       }
+      this.dirty = false;
     }
 
     /**
@@ -540,7 +713,8 @@
       const y = this.centres[cell * 2 + 1] + base * 0.2;
       const skin = SKINS[game.owner[id]];
       const shown = Math.min(6, count);
-      const scale = this.dpr;
+      // Dice are painted at the size they are seen at, in steps of a quarter of the enlargement, so that few are painted.
+      const scale = this.dpr * Math.ceil(this.zoom * 4) / 4;
       const cubes = [];             // [x, y, half-width] of every die, for hit testing
       for (let left = count, rise = 0; left > 0; left -= 4, rise += a) {
         drawPack(ctx, x, y, a, new Array(Math.min(4, left)).fill(shown), skin, scale, rise, base, cubes);
@@ -561,14 +735,16 @@
       });
     }
 
-    /** One frame: island, highlights and dice. */
+    /** One frame: island, highlights and dice, as the board has the island. */
     draw(view, now) {
       const ctx = this.ctx;
       const { game, w, h } = this;
       if (!game) return;
+      if (this.dirty) this.paintTerrain();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       ctx.drawImage(this.terrain, 0, 0, w, h);
       this.stacks.length = 0;
+      ctx.setTransform(...this.lens());
 
       const pulse = 0.5 + 0.5 * Math.sin(now / 170);
       if (view.hover >= 0) {
@@ -589,11 +765,14 @@
       for (const territory of this.paintOrder) this.drawTower(ctx, territory, now, view.pops);
     }
 
-    /** Which territory (dice and number tag included) is under a point, in canvas pixels. */
+    /** Which territory (dice and number tag included) is under a point of the board, in board pixels. */
     territoryAt(px, py) {
       const game = this.game;
       if (!game) return -1;
       const { map } = game;
+      const [px0, py0] = this.offBoard(px, py);        // the point, on the fitted island, where dice and cells are laid out
+      px = px0;
+      py = py0;
       for (let i = this.stacks.length - 1; i >= 0; i--) {
         const tower = this.stacks[i];                  // towers drawn later, so nearer, answer first
         if (px < tower.x || px > tower.x + tower.w || py < tower.y || py > tower.y + tower.h) continue;
