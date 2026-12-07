@@ -60,28 +60,44 @@
         <div class="panel" id="menu-panel">
           <h2 class="panel__title" id="menu-title"><span class="brand__die" aria-hidden="true"></span><span data-i18n="title">Dice Wars</span></h2>
           <p class="panel__lead" data-i18n="tagline">Take the island one dice roll at a time.</p>
-          <div class="field">
+          <div class="field field--players">
             <span class="field__label" id="players-label" data-i18n="players">Players</span>
             <div class="seg" id="players-choice" role="group" aria-labelledby="players-label"></div>
           </div>
           <div class="fields--pair">
-            <div class="field">
+            <div class="field field--size">
               <label class="field__label field__label--value" for="size"><span data-i18n="islandSize" data-i18n-title="islandSize.hint">Island size</span><b class="field__value" id="size-value">27 territories</b></label>
               <input class="range" id="size" type="range" min="10" max="50" step="1" value="27">
             </div>
-            <div class="field">
+            <div class="field field--stack">
               <label class="field__label field__label--value" for="stack"><span data-i18n="maxDice" data-i18n-title="maxDice.hint">Max dice</span><b class="field__value" id="stack-value">8</b></label>
               <input class="range" id="stack" type="range" min="2" max="16" step="1" value="8">
             </div>
           </div>
-          <div class="field">
-            <label class="field__label field__label--value" for="opening"><span data-i18n="opening" data-i18n-title="opening.hint">Starting dice</span><b class="field__value" id="opening-value">Medium</b></label>
-            <input class="range" id="opening" type="range" min="1" max="5" step="1" value="3">
-            <p class="scale" id="opening-scale" aria-hidden="true">
-              <span data-level="1" data-i18n="opening.1">Minimal</span><span data-level="2" data-i18n="opening.2">Small</span><span data-level="3" data-i18n="opening.3">Medium</span><span data-level="4" data-i18n="opening.4">Many</span><span data-level="5" data-i18n="opening.5">Full</span>
+          <div class="fields--scales">
+            <div class="field field--opening">
+              <label class="field__label field__label--value" for="opening"><span data-i18n="opening" data-i18n-title="opening.hint">Starting dice</span><b class="field__value" id="opening-value">Medium</b></label>
+              <input class="range" id="opening" type="range" min="1" max="5" step="1" value="3">
+              <p class="scale" id="opening-scale" aria-hidden="true">
+                <span data-level="1" data-i18n="opening.1">Minimal</span><span data-level="2" data-i18n="opening.2">Small</span><span data-level="3" data-i18n="opening.3">Medium</span><span data-level="4" data-i18n="opening.4">Many</span><span data-level="5" data-i18n="opening.5">Full</span>
+              </p>
+            </div>
+            <div class="field field--terrain">
+              <label class="field__label field__label--value" for="terrain"><span data-i18n="terrain" data-i18n-title="terrain.hint">Terrain</span><b class="field__value" id="terrain-value">Mixed</b></label>
+              <input class="range" id="terrain" type="range" min="1" max="5" step="1" value="3">
+              <p class="scale" id="terrain-scale" aria-hidden="true">
+                <span data-level="1" data-i18n="terrain.1">Blob</span><span data-level="2" data-i18n="terrain.2">Bays</span><span data-level="3" data-i18n="terrain.3">Mixed</span><span data-level="4" data-i18n="terrain.4">Ragged</span><span data-level="5" data-i18n="terrain.5">Maze</span>
+              </p>
+            </div>
+          </div>
+          <div class="field field--placement">
+            <label class="field__label field__label--value" for="placement"><span data-i18n="placement" data-i18n-title="placement.hint">Placement</span><b class="field__value" id="placement-value">Scattered</b></label>
+            <input class="range" id="placement" type="range" min="1" max="3" step="1" value="3">
+            <p class="scale scale--three" id="placement-scale" aria-hidden="true">
+              <span data-level="1" data-i18n="placement.1">Together</span><span data-level="2" data-i18n="placement.2">Groups</span><span data-level="3" data-i18n="placement.3">Scattered</span>
             </p>
           </div>
-          <div class="field">
+          <div class="field field--language">
             <span class="field__label" id="lang-label" data-i18n="language">Language</span>
             <div class="seg" id="lang-choice" role="group" aria-labelledby="lang-label"></div>
           </div>

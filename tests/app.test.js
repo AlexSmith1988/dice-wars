@@ -379,6 +379,11 @@ test('the page boots to the menu', () => {
   assert.equal(game(app).maxDice, 8);
   assert.deepEqual([app.el('opening').min, app.el('opening').max, app.el('opening').value], ['1', '5', '3']);
   assert.equal(app.el('opening-value').textContent, 'Medium');
+  // The terrain and the placement scales.
+  assert.deepEqual([app.el('terrain').min, app.el('terrain').max, app.el('terrain').value], ['1', '5', '3']);
+  assert.equal(app.el('terrain-value').textContent, 'Mixed');
+  assert.deepEqual([app.el('placement').min, app.el('placement').max, app.el('placement').value], ['1', '3', '3']);
+  assert.equal(app.el('placement-value').textContent, 'Scattered');
   // Three speeds in the top bar, the first in force.
   assert.equal(Array.from(speedButtons(app), (button) => button.textContent).join('|'), 'Normal|Fast|Fastest');
   assert.equal(pressedSpeed(app), 0);
@@ -1126,6 +1131,93 @@ test('the starting-dice scale sets how full the territories are when the game be
   assert.equal(ru.t('maxDice'), 'Лимит кубиков');
   assert.equal(ru.t('opening'), 'Кубики на старте');
   assert.equal(ru.t('speed.fastest'), 'Мгновенно');
+});
+
+test('the terrain slider chooses how broken up the land is', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const { DW } = diceWars;
+  const land = () => game(app).map.land.reduce((sum, on) => sum + on, 0);
+  assert.deepEqual([app.el('terrain').min, app.el('terrain').max, app.el('terrain').value], ['1', '5', '3'], 'a scale of five points, standing in the middle');
+  assert.equal(app.el('terrain-value').textContent, 'Mixed');
+  slide(app, 'terrain', 1);
+  const solid = land();
+  for (const [level, name] of [[5, 'Maze'], [1, 'Blob'], [4, 'Ragged'], [2, 'Bays'], [3, 'Mixed']]) {
+    const before = game(app);
+    slide(app, 'terrain', level);
+    assert.equal(app.el('terrain-value').textContent, name);
+    assert.equal(app.el('terrain').getAttribute('aria-valuetext'), name, 'the scale says where it stands');
+    assert.notEqual(game(app), before, 'another island is dealt');
+    assert.equal(game(app).territories.length, DW.MAP_TERRITORIES, 'cut into as many territories as before');
+    assert.equal(app.saved.get('dicewars:terrain'), String(level), 'and the choice is remembered');
+    assert.equal(diceWars.app.phase, 'menu', 'still on the start screen');
+    assert.doesNotThrow(() => app.draw(), 'the board paints');
+  }
+  slide(app, 'terrain', 5);
+  assert.ok(land() < solid * 0.6, `a maze has far less land than one solid mass: ${land()} cells to ${solid}`);
+  app.el('reroll').dispatch('click');
+  assert.ok(land() < solid * 0.6, 'and Another island keeps to it');
+  app.el('start').dispatch('click');
+  assert.ok(land() < solid * 0.6, 'and so does the game that starts');
+
+  for (const [kept, level, name] of [['5', 5, 'Maze'], ['"maze"', 3, 'Mixed'], ['0', 1, 'Blob'], ['9', 5, 'Maze'], ['"4"', 4, 'Ragged']]) {
+    const again = boot({ stored: { 'dicewars:terrain': kept } });
+    assert.equal(again.el('terrain').value, String(level), kept);
+    assert.equal(again.el('terrain-value').textContent, name, kept);
+  }
+  const russian = boot({ language: 'ru-RU' });
+  const ru = russian.context.diceWars.DW;
+  slide(russian, 'terrain', 4);
+  assert.equal(russian.el('terrain-value').textContent, 'Рваное');
+  assert.equal(russian.el('terrain').getAttribute('aria-valuetext'), 'Рваное');
+  assert.equal(ru.t('terrain'), 'Рельеф');
+  assert.deepEqual([1, 2, 3, 4, 5].map((level) => ru.t('terrain.' + level)), ['Цельное', 'Бухты', 'Разное', 'Рваное', 'Лабиринт']);
+});
+
+test('the placement slider chooses how each player\'s territories lie at the start', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const { DW } = diceWars;
+  /** For each player, how many territories they hold and in how many separate pieces these lie. */
+  const holdings = () => game(app).players.map((p) => {
+    const mine = new Set(game(app).territoriesOf(p.id));
+    const pieces = DW.connectedParts(Array.from(mine), (t) => game(app).territories[t].neighbours.filter((n) => mine.has(n))).length;
+    return { count: mine.size, pieces };
+  });
+  assert.deepEqual([app.el('placement').min, app.el('placement').max, app.el('placement').value], ['1', '3', '3'], 'a scale of three points, scattered unless chosen');
+  assert.equal(app.el('placement-value').textContent, 'Scattered');
+  // Seven players on the usual island: one piece each, two pieces each, or every territory on its own.
+  const levels = [[1, 'Together', (own) => own.pieces === 1], [2, 'Groups', (own) => own.pieces === 2], [3, 'Scattered', (own) => own.pieces === own.count]];
+  for (const [level, name, lies] of levels) {
+    const before = game(app);
+    slide(app, 'placement', level);
+    assert.equal(app.el('placement-value').textContent, name);
+    assert.equal(app.el('placement').getAttribute('aria-valuetext'), name, 'the scale says where it stands');
+    assert.notEqual(game(app), before, 'the island is dealt again');
+    assert.equal(app.saved.get('dicewars:placement'), String(level), 'and the choice is remembered');
+    assert.equal(diceWars.app.phase, 'menu', 'still on the start screen');
+    for (let island = 0; island < 3; island++) {
+      for (const own of holdings()) assert.ok(lies(own), `${name}: ${own.count} territories in ${own.pieces} pieces`);
+      assert.doesNotThrow(() => app.draw(), 'the board paints');
+      app.el('reroll').dispatch('click');
+    }
+    app.el('start').dispatch('click');
+    for (const own of holdings()) assert.ok(lies(own), `${name}: and so the game that starts begins`);
+    toStartScreen(app);
+  }
+
+  for (const [kept, level, name] of [['1', 1, 'Together'], ['"together"', 3, 'Scattered'], ['0', 1, 'Together'], ['9', 3, 'Scattered'], ['"2"', 2, 'Groups']]) {
+    const again = boot({ stored: { 'dicewars:placement': kept } });
+    assert.equal(again.el('placement').value, String(level), kept);
+    assert.equal(again.el('placement-value').textContent, name, kept);
+  }
+  const russian = boot({ language: 'ru-RU' });
+  const ru = russian.context.diceWars.DW;
+  slide(russian, 'placement', 2);
+  assert.equal(russian.el('placement-value').textContent, 'Группами');
+  assert.equal(russian.el('placement').getAttribute('aria-valuetext'), 'Группами');
+  assert.equal(ru.t('placement'), 'Расстановка');
+  assert.deepEqual([1, 2, 3].map((level) => ru.t('placement.' + level)), ['Вместе', 'Группами', 'Вразброс']);
 });
 
 test('the rules name the stack limit in force', () => {

@@ -24,8 +24,8 @@ Keyboard: **E** ends your turn, **Esc** deselects a territory or declines the of
 
 ## Features
 
-- **Choose your island.** It is dealt on the start screen, in full view: press **Another island** until you like it, and **Start game** plays the one on show. The **Island size** slider sets how many territories it is cut into, from 10 big ones to 50 small ones.
-- **Set the rules before the game.** **Max dice** is the most a territory may hold, from 2 to 16 (8 by default); the towers on the board grow with it. **Starting dice** is how full the territories are when the game begins, on a scale of five: from a die each to full stacks.
+- **Choose your island.** It is dealt on the start screen, in full view: press **Another island** until you like it, and **Start game** plays the one on show. The **Island size** slider sets how many territories it is cut into, from 10 big ones to 50 small ones. **Terrain** sets how broken up the land is, on a scale of five: from one solid mass (**Blob**) through bays and lakes to a network of narrow corridors (**Maze**).
+- **Set the rules before the game.** **Max dice** is the most a territory may hold, from 2 to 16 (8 by default); the towers on the board grow with it. **Starting dice** is how full the territories are when the game begins, on a scale of five: from a die each to full stacks. **Placement** is how each player's territories lie at the start: **Together** in one connected piece, in **Groups** of two or three territories kept apart, or **Scattered** one territory at a time.
 - **Three speeds.** **Normal**, **Fast** and **Fastest**, in the top bar and switched at any moment. A throw takes under two seconds on Normal and a fraction of one on Fastest.
 - **A swift end.** Once you hold two thirds of the territories and two thirds of the dice, a window offers to take the rest of the island for you. The throws come quick, one after another, each one won and each one scored, and end in the usual victory.
 - **Islands with character.** A new island every game, in many shapes: lobes joined by narrow necks, peninsulas, bays and inlets, and lakes in the middle of the land.
@@ -44,7 +44,9 @@ Keyboard: **E** ends your turn, **Esc** deselects a territory or declines the of
 
 ![A win: fireworks go off around the result screen](docs/fireworks.png)
 
-![The start screen: players, island size, max dice, starting dice, language, and the score in the corner](docs/start.png)
+![The start screen: players, island size, max dice, starting dice, terrain, placement, language, and the score in the corner](docs/start.png)
+
+![A maze of corridors at terrain 5, dealt in groups, and a game under way on it](docs/maze.png)
 
 ![A game with a limit of sixteen dice: towers of three packs and more, and a throw of ten dice against seven](docs/towers.png)
 

@@ -20,51 +20,60 @@ test('a first visit has every setting at its usual value, in the browser\'s lang
   for (const [language, lang] of [['en-US', 'en'], ['ru-RU', 'ru'], ['ru', 'ru'], ['fr-FR', 'en'], [undefined, 'en']]) {
     const loaded = settings.load(storageOf({}), { language });
     assert.deepEqual(plain(loaded), plain({
-      players: 7, territories: DW.MAP_TERRITORIES, start: DW.START_DEFAULT, maxDice: DW.STACK_DEFAULT,
+      players: 7, territories: DW.MAP_TERRITORIES, start: DW.START_DEFAULT, maxDice: DW.STACK_DEFAULT, terrain: DW.TERRAIN_DEFAULT, placement: DW.PLACEMENT_DEFAULT,
       speed: 0, sound: true, lang, score: 0,
     }), String(language));
   }
   assert.deepEqual([DW.MAP_MIN_TERRITORIES, DW.MAP_MAX_TERRITORIES, DW.STACK_MIN, DW.STACK_MAX], [10, 50, 2, 16], 'the bounds asked for');
   assert.equal(DW.STACK_DEFAULT, 8);
+  assert.deepEqual([DW.TERRAIN_MIN, DW.TERRAIN_MAX, DW.TERRAIN_DEFAULT, DW.PLACEMENT_MIN, DW.PLACEMENT_MAX, DW.PLACEMENT_DEFAULT], [1, 5, 3, 1, 3, 3], 'terrain on a scale of five and placement on one of three, both at the middle of what there was');
 });
 
 test('what was kept is had back as it was', () => {
   const loaded = settings.load(storageOf({
     'dicewars:players': '3', 'dicewars:territories': '41', 'dicewars:start': '4', 'dicewars:maxDice': '13',
+    'dicewars:terrain': '5', 'dicewars:placement': '1',
     'dicewars:speed': '2', 'dicewars:sound': 'false', 'dicewars:lang': '"ru"', 'dicewars:score': '-23',
   }), { language: 'en-US' });
   assert.deepEqual(plain(loaded), plain({
-    players: 3, territories: 41, start: 4, maxDice: 13, speed: 2, sound: false, lang: 'ru', score: -23,
+    players: 3, territories: 41, start: 4, maxDice: 13, terrain: 5, placement: 1, speed: 2, sound: false, lang: 'ru', score: -23,
   }));
 });
 
 test('a value out of range is brought to the nearest end, and whole', () => {
   const loaded = settings.load(storageOf({
     'dicewars:players': '9', 'dicewars:territories': '3', 'dicewars:start': '0', 'dicewars:maxDice': '99.7',
+    'dicewars:terrain': '9', 'dicewars:placement': '0',
     'dicewars:speed': '7',
   }), {});
   assert.deepEqual(plain(loaded), plain({
     players: DW.MAX_PLAYERS, territories: DW.MAP_MIN_TERRITORIES, start: DW.START_MIN, maxDice: DW.STACK_MAX,
+    terrain: DW.TERRAIN_MAX, placement: DW.PLACEMENT_MIN,
     speed: settings.SPEEDS.length - 1, sound: true, lang: 'en', score: 0,
   }));
   const low = settings.load(storageOf({
     'dicewars:players': '1', 'dicewars:territories': '99', 'dicewars:start': '8', 'dicewars:maxDice': '1', 'dicewars:speed': '-4',
+    'dicewars:terrain': '-2', 'dicewars:placement': '12',
   }), {});
   assert.deepEqual(plain(low), plain({
     players: DW.MIN_PLAYERS, territories: DW.MAP_MAX_TERRITORIES, start: DW.START_MAX, maxDice: DW.STACK_MIN,
+    terrain: DW.TERRAIN_MIN, placement: DW.PLACEMENT_MAX,
     speed: 0, sound: true, lang: 'en', score: 0,
   }));
   assert.equal(settings.load(storageOf({ 'dicewars:maxDice': '"7.9"' }), {}).maxDice, 7, 'whole numbers only');
+  assert.equal(settings.load(storageOf({ 'dicewars:terrain': '4.9' }), {}).terrain, 4);
+  assert.equal(settings.load(storageOf({ 'dicewars:placement': '2.9' }), {}).placement, 2);
 });
 
 test('anything that cannot be made sense of counts as nothing kept', () => {
   for (const spoiled of ['"many"', 'null', '{"points": 3}', '[3]', 'NaN', '', 'undefined']) {
     const loaded = settings.load(storageOf({
       'dicewars:players': spoiled, 'dicewars:territories': spoiled, 'dicewars:start': spoiled, 'dicewars:maxDice': spoiled,
+      'dicewars:terrain': spoiled, 'dicewars:placement': spoiled,
       'dicewars:speed': spoiled, 'dicewars:sound': spoiled, 'dicewars:lang': spoiled, 'dicewars:score': spoiled,
     }), {});
     assert.deepEqual(plain(loaded), plain({
-      players: 7, territories: DW.MAP_TERRITORIES, start: DW.START_DEFAULT, maxDice: DW.STACK_DEFAULT,
+      players: 7, territories: DW.MAP_TERRITORIES, start: DW.START_DEFAULT, maxDice: DW.STACK_DEFAULT, terrain: DW.TERRAIN_DEFAULT, placement: DW.PLACEMENT_DEFAULT,
       speed: 0, sound: true, lang: 'en', score: 0,
     }), spoiled);
   }
@@ -98,7 +107,7 @@ test('blocked storage is no obstacle: nothing is kept, nothing is had, and nothi
   const blocked = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
   assert.doesNotThrow(() => settings.save(blocked, 'players', 5));
   assert.deepEqual(plain(settings.load(blocked, { language: 'ru-RU' })), plain({
-    players: 7, territories: DW.MAP_TERRITORIES, start: DW.START_DEFAULT, maxDice: DW.STACK_DEFAULT,
+    players: 7, territories: DW.MAP_TERRITORIES, start: DW.START_DEFAULT, maxDice: DW.STACK_DEFAULT, terrain: DW.TERRAIN_DEFAULT, placement: DW.PLACEMENT_DEFAULT,
     speed: 0, sound: true, lang: 'ru', score: 0,
   }));
 });

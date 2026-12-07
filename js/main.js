@@ -67,9 +67,9 @@
   const seed = () => (Date.now() ^ Math.floor(Math.random() * 0x100000000)) >>> 0;
   /** A game on `map`, dealt from scratch as the settings have it. */
   const deal = (map) => new DW.Game(map, {
-    players: settings.players, rng: new DW.RNG(seed()), human: 0, maxDice: settings.maxDice, start: settings.start,
+    players: settings.players, rng: new DW.RNG(seed()), human: 0, maxDice: settings.maxDice, start: settings.start, placement: settings.placement,
   });
-  const island = () => DW.generateMap(new DW.RNG(seed()), { territories: settings.territories });
+  const island = () => DW.generateMap(new DW.RNG(seed()), { territories: settings.territories, terrain: settings.terrain });
 
   function later(fn, ms) {
     const run = app.run;
@@ -231,16 +231,26 @@
     $('stack-value').textContent = String(settings.maxDice);
   }
 
-  /** The starting-dice scale, of five points: the one set is named above it, and lit below. */
-  function renderOpening() {
-    paintRange('opening', settings.start, DW.START_MIN, DW.START_MAX);
-    const words = t('opening.' + settings.start);
-    $('opening-value').textContent = words;
-    $('opening').setAttribute('aria-valuetext', words);
-    $('opening-scale').querySelectorAll('[data-level]').forEach((mark) => {
-      mark.classList.toggle('is-on', Number(mark.dataset.level) === settings.start);
+  /**
+   * A slider on a named scale: the point set is named beside its label, and
+   * lit among the names under the track.
+   */
+  function renderScale(id, setting, prefix, low, high) {
+    paintRange(id, settings[setting], low, high);
+    const words = t(prefix + '.' + settings[setting]);
+    $(id + '-value').textContent = words;
+    $(id).setAttribute('aria-valuetext', words);
+    $(id + '-scale').querySelectorAll('[data-level]').forEach((mark) => {
+      mark.classList.toggle('is-on', Number(mark.dataset.level) === settings[setting]);
     });
   }
+
+  /** The starting-dice scale, of five points. */
+  const renderOpening = () => renderScale('opening', 'start', 'opening', DW.START_MIN, DW.START_MAX);
+  /** The terrain scale, of five points: from one solid mass to a network of narrow corridors. */
+  const renderTerrain = () => renderScale('terrain', 'terrain', 'terrain', DW.TERRAIN_MIN, DW.TERRAIN_MAX);
+  /** The scale of three for how each player's territories lie at the start. */
+  const renderPlacement = () => renderScale('placement', 'placement', 'placement', DW.PLACEMENT_MIN, DW.PLACEMENT_MAX);
 
   // The start screen's language switch: each language is named in its own words.
   const languageButtons = {};
@@ -287,6 +297,8 @@
     renderIslandSize();
     renderOpening();
     renderStack();
+    renderTerrain();
+    renderPlacement();
   }
 
   /** The words the page carries in its markup, in the language in force. A rule that speaks of the stack limit names it. */
@@ -315,6 +327,7 @@
       }
     }
     placeScore();                     // the score's name is wider in one language than in another
+    fitMenu();                        // and so are the labels on the start sheet
   }
 
   function setLanguage(code) {
@@ -395,6 +408,22 @@
     placeScore();                   // the score keeps its corner, whatever else moves
     renderer.resize();
     table.setStackLimit(app.game.maxDice);
+    fitMenu();
+  }
+
+  /**
+   * Marks a start sheet too tall for the screen. Its buttons stay put while
+   * the rest scrolls over them, and on such a sheet they keep a little room
+   * of their own; the mark is measured without that room, so that it comes
+   * and goes with the screen alone.
+   */
+  function fitMenu() {
+    const sheet = $('menu-overlay');
+    const panel = $('menu-panel');
+    if (!sheet.scrollHeight && !panel.scrollHeight) return;     // not laid out, as in tests
+    panel.classList.remove('is-overflowing');
+    const overflows = sheet.scrollHeight > sheet.clientHeight + 1 || panel.scrollHeight > panel.clientHeight + 1;
+    panel.classList.toggle('is-overflowing', overflows);
   }
 
   function resetView() {
@@ -775,18 +804,20 @@
     refreshControls();
   });
   $('lang').addEventListener('click', () => setLanguage(DW.lang === 'en' ? 'ru' : 'en'));
-  // The start screen's sliders. On the start screen the island on show is dealt
-  // anew as one moves, so that the choice can be seen; in the pause menu a
-  // choice waits for the next game.
+  // The start screen's sliders on a named scale. On the start screen the island
+  // on show is dealt anew as one moves, so that the choice can be seen; in the
+  // pause menu a choice waits for the next game.
   const onStartScreen = () => app.phase === 'menu' && !app.paused;
+  for (const [id, setting, render] of [['opening', 'start', renderOpening], ['terrain', 'terrain', renderTerrain], ['placement', 'placement', renderPlacement]]) {
+    $(id).addEventListener('input', () => {
+      setSetting(setting, Number($(id).value));
+      render();
+      if (onStartScreen()) dealIsland();
+    });
+  }
   $('size').addEventListener('input', () => {
     setSetting('territories', Number($('size').value));
     renderIslandSize();
-    if (onStartScreen()) dealIsland();
-  });
-  $('opening').addEventListener('input', () => {
-    setSetting('start', Number($('opening').value));
-    renderOpening();
     if (onStartScreen()) dealIsland();
   });
   $('stack').addEventListener('input', () => {

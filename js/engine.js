@@ -13,6 +13,16 @@
   const START_MIN = 1;
   const START_MAX = 5;
   const START_DEFAULT = 3;
+  // What the land is like, on a scale of five: from one solid mass to a
+  // network of narrow corridors.
+  const TERRAIN_MIN = 1;
+  const TERRAIN_MAX = 5;
+  const TERRAIN_DEFAULT = 3;
+  // How each player's territories lie at the start, on a scale of three: all
+  // together, in a few groups, or scattered.
+  const PLACEMENT_MIN = 1;
+  const PLACEMENT_MAX = 3;
+  const PLACEMENT_DEFAULT = 3;
   const STOCK_MAX = 64;        // reinforcements a player can bank
   const MIN_PLAYERS = 2;
   const MAX_PLAYERS = 8;
@@ -32,6 +42,26 @@
   // up about the same room; and it fills at least this share of that ellipse.
   const ISLAND_REACH = { x: 0.93, y: 0.9 };
   const ISLAND_FILL = 0.7;
+
+  // The first three levels of the terrain scale are islands of one to three
+  // lobes, with features built on and carved out. Of each feature: the chance
+  // of none at all, then the fewest and the most there may be. Of the lobes:
+  // the chance of one, then of two rather than three. The rim wobbles less on
+  // the simpler levels, where nothing more than a small lake or bay is carved.
+  const LOBED = {
+    1: { wobble: 0.07, lobes: [1, 0], linked: 0, arms: [1, 0, 0], lakes: [1, 0, 0], bites: [1, 0, 0], inlets: [1, 0, 0], big: false },
+    2: { wobble: 0.12, lobes: [0.6, 1], linked: 0.25, arms: [0, 1, 3], lakes: [0.55, 1, 1], bites: [0.5, 1, 1], inlets: [0.6, 1, 1], big: false },
+    3: { wobble: 0.16, lobes: [0.34, 0.6], linked: 0.5, arms: [0, 2, 5], lakes: [0.3, 1, 3], bites: [0.3, 1, 2], inlets: [0.4, 1, 2], big: true },
+  };
+  // The last two are networks: chambers of land so wide, so many of them and
+  // so many at least, joined by corridors at least `corridor`'s first number
+  // of cells wide, and one wider now and then by its second, that wander by
+  // `wander` on their way; `fill` is how much of the island's reach is land.
+  const NETWORKED = {
+    4: { chambers: [6, 9], radius: [2.1, 3.0], corridor: [2, 0.5], links: 2, wander: 0.6, fill: 0.56 },
+    5: { chambers: [9, 12], radius: [1.6, 2.2], corridor: [1, 0.3], links: 3, wander: 1.0, fill: 0.42 },
+  };
+  const NETWORK_FROM = 4;      // the level from which islands are networks
 
   // Pointy-top hexagons on offset rows; odd rows sit half a step to the right.
   // `edge` names the two corners (see CORNERS) that face that neighbour.
@@ -110,18 +140,21 @@
   }
 
   /**
-   * The island's outline, as a mask of land cells: one to three lobes, side by
-   * side or linked by a narrow neck, with arms reaching out into the sea, lakes
-   * hollowed out of the middle and bites taken out of the shore. An island
-   * that comes out too small is dealt again.
+   * The island's outline, as a mask of land cells, for the first three levels
+   * of the terrain scale: one to three lobes, side by side or linked by a
+   * narrow neck, with arms reaching out into the sea, lakes hollowed out of
+   * the middle and bites taken out of the shore. How much of each there is
+   * comes from `style`. An island that comes out too small is dealt again.
    */
-  function shapeIsland(rng, grid) {
+  function shapeIsland(rng, grid, style) {
     const { size, xy, nbr, neighboursOf, halfW, halfH } = grid;
     const limit = { x: halfW * ISLAND_REACH.x, y: halfH * ISLAND_REACH.y };
     const at = (cell) => [xy[cell * 2], xy[cell * 2 + 1]];
     const inReach = ([x, y]) => Math.hypot((x - halfW) / limit.x, (y - halfH) / limit.y) < 1;
-    const least = Math.round(ISLAND_FILL * Math.PI * limit.x * limit.y / (1.5 * SQRT3));
+    const least = Math.round(ISLAND_FILL * reachCells(halfW, halfH));
     const roll = () => rng.next() * TAU;
+    /** How many of a feature this island has: none at all, or from the fewest up to the most. */
+    const many = ([none, least, most]) => (rng.next() < none ? 0 : least + rng.int(most - least + 1));
 
     let land = new Uint8Array(size);
     const arm = new Uint8Array(size);          // cells of arms and necks: too thin to spare a single one
@@ -142,7 +175,7 @@
         const u = (x * cos + y * sin) / a;
         const v = (y * cos - x * sin) / b;
         const theta = Math.atan2(v, u);
-        const rim = 1 + 0.16 * (0.45 * Math.sin(2 * theta + phases[0]) + 0.35 * Math.sin(3 * theta + phases[1]) + 0.2 * Math.sin(5 * theta + phases[2]));
+        const rim = 1 + style.wobble * (0.45 * Math.sin(2 * theta + phases[0]) + 0.35 * Math.sin(3 * theta + phases[1]) + 0.2 * Math.sin(5 * theta + phases[2]));
         if (Math.hypot(u, v) < rim && inReach(at(cell))) set(cell);
       }
     };
@@ -219,8 +252,8 @@
       // One to three lobes: a single broad one, overlapping ones, or two lying
       // end to end with a neck of land between them. Each is placed by its
       // offset from the middle of the grid, so the whole island stays centred.
-      const count = rng.next() < 0.34 ? 1 : rng.next() < 0.6 ? 2 : 3;
-      const linked = count === 2 && rng.next() < 0.5;
+      const count = rng.next() < style.lobes[0] ? 1 : rng.next() < style.lobes[1] ? 2 : 3;
+      const linked = count === 2 && rng.next() < style.linked;
       const short = limit.y * [0.95, 0.86, 0.78][count - 1];
       const around = linked ? (rng.next() < 0.5 ? 0 : Math.PI) + (rng.next() - 0.5) * 0.7 : roll();
       const spread = short * (count === 1 ? 0 : linked ? 1.25 + rng.next() * 0.15 : 0.55 + rng.next() * 0.25);
@@ -239,7 +272,7 @@
 
       // Draw the lobes, growing them until they cover about the right amount
       // of land: whatever the layout, an island is much the same size.
-      const aim = (linked ? 0.78 : 0.9) * Math.PI * limit.x * limit.y / (1.5 * SQRT3);
+      const aim = (linked ? 0.78 : 0.9) * reachCells(halfW, halfH);
       const necks = linked ? [pieces[0], pieces[1]] : null;
       let grown = 1;
       for (let pass = 0; pass < 4; pass++) {
@@ -255,7 +288,7 @@
       // Arms reaching out from the shore: spits, peninsulas and sandbars. The
       // first is always a long, thin one, so that every island has an appendix.
       // An arm that is stopped at once is no more than a nub, and is undone.
-      for (let i = 0, n = 2 + rng.int(4); i < n; i++) {
+      for (let i = 0, n = many(style.arms); i < n; i++) {
         const coast = shore();
         if (!coast.length) break;
         const from = rng.pick(coast);
@@ -274,8 +307,8 @@
 
       // Lakes in the middle of the land, with a rim of land left around each.
       const depth = depths();
-      for (let i = 0, n = rng.next() < 0.3 ? 0 : 1 + rng.int(3); i < n; i++) {
-        const radius = Math.min(limit.y * 0.42, rng.next() < 0.25 ? 3.4 + rng.next() * 1.6 : 1.9 + rng.next() * 1.4);
+      for (let i = 0, n = many(style.lakes); i < n; i++) {
+        const radius = Math.min(limit.y * 0.42, style.big && rng.next() < 0.25 ? 3.4 + rng.next() * 1.6 : 1.9 + rng.next() * 1.4);
         const need = Math.ceil((radius + 1.9) / SQRT3) + 1;
         const deep = [];
         for (let cell = 0; cell < size; cell++) if (land[cell] && depth[cell] >= need) deep.push(cell);
@@ -285,16 +318,16 @@
       }
 
       // Bites out of the shore, some deep enough to curl the island around them.
-      for (let i = 0, n = rng.next() < 0.3 ? 0 : 1 + rng.int(2); i < n; i++) {
+      for (let i = 0, n = many(style.bites); i < n; i++) {
         const coast = shore();
         if (!coast.length) break;
         const [x, y] = at(rng.pick(neighboursOf(rng.pick(coast)).filter((c) => !land[c])));
-        const radius = rng.next() < 0.25 ? 3.2 + rng.next() * 2 : 1.6 + rng.next() * 1.6;
+        const radius = style.big && rng.next() < 0.25 ? 3.2 + rng.next() * 2 : 1.6 + rng.next() * 1.6;
         lobe(x, y, radius, radius * (0.9 + rng.next() * 0.2), roll(), clear);
       }
 
       // Inlets: narrow arms of sea running in from the shore.
-      for (let i = 0, n = rng.next() < 0.4 ? 0 : 1 + (rng.next() < 0.35 ? 1 : 0); i < n; i++) {
+      for (let i = 0, n = many(style.inlets); i < n; i++) {
         const coast = shore().filter((cell) => !arm[cell]);
         if (!coast.length) break;
         const mouth = rng.pick(coast);
@@ -333,9 +366,159 @@
     return Math.max(3, Math.min(MIN_TERRITORY, Math.floor((cells / wanted) * 0.6)));
   }
 
+  /** How many hexagons fit in the ellipse an island of this grid stays inside. */
+  function reachCells(halfW, halfH) {
+    return Math.PI * halfW * ISLAND_REACH.x * halfH * ISLAND_REACH.y / (1.5 * SQRT3);
+  }
+
+  /**
+   * The island's outline, as a mask of land cells, for the last two levels of
+   * the terrain scale: a network of chambers of land joined by corridors, with
+   * sea between them. Every chamber is linked to its nearest ones; then more
+   * corridors and chambers are added until there is land enough for `wanted`
+   * territories to be cut out of it.
+   */
+  function shapeWeb(rng, grid, style, wanted) {
+    const { size, xy, nbr, neighboursOf, halfW, halfH } = grid;
+    const limit = { x: halfW * ISLAND_REACH.x, y: halfH * ISLAND_REACH.y };
+    const at = (cell) => [xy[cell * 2], xy[cell * 2 + 1]];
+    const inReach = ([x, y]) => Math.hypot((x - halfW) / limit.x, (y - halfH) / limit.y) < 1;
+    const apart = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+    // Chambers are sized and counted for the usual grid; a smaller one gets smaller and fewer.
+    const cells = reachCells(halfW, halfH);
+    const scale = Math.sqrt(cells / reachCells(SQRT3 * (MAP_COLS - 0.5) / 2, 1.5 * (MAP_ROWS - 1) / 2));
+    const aim = Math.max(style.fill * cells, wanted * 3.5 + 6);
+    const first = Math.max(2, Math.round((style.chambers[0] + rng.int(style.chambers[1] - style.chambers[0] + 1)) * scale * scale));
+
+    let land = new Uint8Array(size);
+    const counted = () => land.reduce((total, value) => total + value, 0);
+    const chambers = [];
+
+    /** A chamber of land about `x, y`, its rim wobbling a little. The cells it took are noted. */
+    const chamber = (x, y, radius) => {
+      const phase = rng.next() * TAU;
+      const taken = [];
+      for (let cell = 0; cell < size; cell++) {
+        const dx = xy[cell * 2] - x;
+        const dy = xy[cell * 2 + 1] - y;
+        if (Math.abs(dx) > radius * 1.3 || Math.abs(dy) > radius * 1.3) continue;
+        const rim = 1 + 0.14 * Math.sin(3 * Math.atan2(dy, dx) + phase);
+        if (Math.hypot(dx, dy) < radius * rim && inReach(at(cell))) {
+          land[cell] = 1;
+          taken.push(cell);
+        }
+      }
+      return { x, y, radius, cells: taken };
+    };
+
+    /** One chamber more, set down where there is the most room between it and the others. */
+    const add = () => {
+      const radius = (style.radius[0] + rng.next() * (style.radius[1] - style.radius[0])) * scale;
+      let best = null;
+      for (let tries = 0; tries < 16; tries++) {
+        const angle = rng.next() * TAU;
+        const far = Math.sqrt(rng.next()) * (1 - (1.4 * radius) / limit.y);
+        const spot = [halfW + Math.cos(angle) * far * limit.x, halfH + Math.sin(angle) * far * limit.y];
+        const room = chambers.length ? Math.min(...chambers.map((other) => apart([other.x, other.y], spot) - other.radius)) : Infinity;
+        if (!best || room > best.room) best = { x: spot[0], y: spot[1], room };
+      }
+      if (best.room < radius * 0.9) return;           // no room left for a chamber this size
+      const made = chamber(best.x, best.y, radius);
+      if (made.cells.length) chambers.push(made);
+    };
+
+    /** A corridor of land, as many cells wide as the style says, that wanders from chamber `a` over to chamber `b`. */
+    const trail = (a, b) => {
+      const width = Math.max(1, Math.round(style.corridor[0] * scale)) + (rng.next() < style.corridor[1] ? 1 : 0);
+      const side = rng.next() < 0.5 ? 1 : -1;          // a corridor more than one cell wide keeps to one side of its line
+      const target = new Set(b.cells);
+      let cell = a.cells.reduce((nearest, c) => (apart(at(c), [b.x, b.y]) < apart(at(nearest), [b.x, b.y]) ? c : nearest));
+      let heading = Math.atan2(b.y - at(cell)[1], b.x - at(cell)[0]);
+      for (let step = 0; step < 120 && !target.has(cell); step++) {
+        const here = at(cell);
+        const bearing = Math.atan2(b.y - here[1], b.x - here[0]);
+        heading += Math.atan2(Math.sin(bearing - heading), Math.cos(bearing - heading)) * 0.4 + (rng.next() - 0.5) * style.wander;
+        const k = toward(heading);
+        const next = nbr[cell * 6 + k];
+        if (next < 0 || !inReach(at(next))) {
+          heading = bearing;
+          continue;
+        }
+        cell = next;
+        land[cell] = 1;
+        for (let wide = 1, edge = cell; wide < width; wide++) {
+          edge = nbr[edge * 6 + BY_ANGLE[(BY_ANGLE.indexOf(k) + side + 6) % 6]];
+          if (edge < 0 || !inReach(at(edge))) break;
+          land[edge] = 1;
+        }
+      }
+    };
+
+    for (let i = 0; i < first; i++) add();
+    const joined = [];                                 // for each chamber, those it is linked to
+    const link = (a, b) => {
+      const mine = joined[a] || (joined[a] = new Set());
+      if (a === b || mine.has(b)) return;
+      mine.add(b);
+      (joined[b] || (joined[b] = new Set())).add(a);
+      trail(chambers[a], chambers[b]);
+    };
+
+    // Each chamber is linked to its nearest so many: the network has short ways round, and loops in it.
+    chambers.forEach((a, i) => {
+      const near = chambers.map((b, j) => ({ j, apart: j === i ? Infinity : apart([a.x, a.y], [b.x, b.y]) }))
+        .sort((p, q) => p.apart - q.apart);
+      for (let k = 0; k < style.links && k < near.length; k++) link(i, near[k].j);
+    });
+    // Whatever chambers that leaves in separate parts of the network are linked, the closest first.
+    const nearestTo = (i) => chambers.reduce((best, b, j) => (j !== i && apart([b.x, b.y], [chambers[i].x, chambers[i].y]) < apart([chambers[best].x, chambers[best].y], [chambers[i].x, chambers[i].y]) ? j : best), i === 0 ? 1 : 0);
+    for (let guard = 0; guard < chambers.length; guard++) {
+      const partOf = chambers.map(() => -1);
+      let parts = 0;
+      chambers.forEach((_, start) => {
+        if (partOf[start] >= 0) return;
+        partOf[start] = parts++;
+        for (let q = 0, queue = [start]; q < queue.length; q++) {
+          for (const other of joined[queue[q]] || []) if (partOf[other] < 0) {
+            partOf[other] = partOf[start];
+            queue.push(other);
+          }
+        }
+      });
+      let closest = null;
+      chambers.forEach((a, i) => chambers.forEach((b, j) => {
+        if (partOf[i] === partOf[j]) return;
+        const between = apart([a.x, a.y], [b.x, b.y]);
+        if (!closest || between < closest.apart) closest = { i, j, apart: between };
+      }));
+      if (!closest) break;
+      link(closest.i, closest.j);
+    }
+
+    // More corridors and chambers until there is land enough.
+    for (let guard = 0; guard < 400 && counted() < aim; guard++) {
+      const before = chambers.length;
+      if (before >= 2 && rng.next() < 0.4) {
+        trail(rng.pick(chambers), rng.pick(chambers));    // one corridor more, for another way round
+      } else {
+        add();                                             // or one chamber more, joined to the nearest there is
+        if (chambers.length > before && chambers.length >= 2) link(chambers.length - 1, nearestTo(chambers.length - 1));
+      }
+    }
+
+    // Keep only the largest landmass, in case a corridor fell short of its chamber.
+    const cellsOf = [];
+    for (let cell = 0; cell < size; cell++) if (land[cell]) cellsOf.push(cell);
+    const mainland = connectedParts(cellsOf, (cell) => neighboursOf(cell).filter((n) => land[n]))[0] || [];
+    land.fill(0);
+    for (const cell of mainland) land[cell] = 1;
+    return land;
+  }
+
   /**
    * Builds a random island of irregular territories on a hex grid, cut into
-   * exactly `options.territories` of them.
+   * exactly `options.territories` of them, its land as `options.terrain` has
+   * it on the terrain scale.
    * Returns cell geometry plus `territories`: { id, cells, centre, neighbours }.
    */
   function generateMap(rng, options) {
@@ -368,20 +551,45 @@
       }
       return out;
     };
-
-    // The island.
-    const land = shapeIsland(rng, {
-      size, xy, nbr, neighboursOf,
+    const grid = {
+      cols, rows, wanted, size, xy, nbr, neighboursOf,
       halfW: SQRT3 * (cols - 0.5) / 2,
       halfH: 1.5 * (rows - 1) / 2,
-    });
+    };
+
+    // The island, and the territories it is cut into. Land too crowded for the
+    // count is cut a second time, into the smallest territories allowed, and
+    // the surplus merges. Land too awkward altogether is dealt again: the
+    // closest cut of eight islands is kept.
+    const terrain = within(o.terrain, TERRAIN_MIN, TERRAIN_MAX, TERRAIN_DEFAULT);
+    const style = terrain >= NETWORK_FROM ? NETWORKED[terrain] : LOBED[terrain];
+    let closest = null;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const land = terrain >= NETWORK_FROM ? shapeWeb(rng, grid, style, wanted) : shapeIsland(rng, grid, style);
+      const cut = Object.assign({ land }, grid, cutIsland(rng, Object.assign({ land }, grid)));
+      if (cut.territories.length < wanted) Object.assign(cut, cutIsland(rng, Object.assign({ land, cramped: true }, grid)));
+      const off = Math.abs(cut.territories.length - wanted);
+      if (off === 0) return cut;
+      if (!closest || off < Math.abs(closest.territories.length - wanted)) closest = cut;
+    }
+    return closest;
+  }
+
+  /**
+   * Cuts an island's land into `grid.wanted` connected territories as nearly
+   * as it can: { cellOwner, territories }. The count is exact unless the land
+   * is too awkward to divide so.
+   */
+  function cutIsland(rng, grid) {
+    const { wanted, size, xy, nbr, neighboursOf, land } = grid;
     const landCells = [];
     for (let i = 0; i < size; i++) if (land[i]) landCells.push(i);
 
-    // Cut the land into exactly `wanted` territories. First regions grow from
-    // random seeds, preferring cells that touch the young territory twice so
-    // shapes stay compact. None may be smaller than `fewest`: the usual
-    // minimum or, on a crowded island, as much as the land allows.
+    // First regions grow from random seeds, preferring cells that touch the
+    // young territory twice so shapes stay compact. None may be smaller than
+    // `fewest`: the usual minimum or, on a crowded island, as much as the land
+    // allows. A cramped cut makes every one as small as that from the start,
+    // for land with more room in it for the count than shapes to go round.
     const cellOwner = new Int16Array(size).fill(-1);
     const fewest = leastCells(landCells.length, wanted);
     const average = landCells.length / wanted;
@@ -389,7 +597,7 @@
     let id = 0;
     for (const seed of rng.shuffle(landCells)) {
       if (cellOwner[seed] !== -1) continue;
-      const target = Math.max(fewest, Math.round(average * (0.75 + rng.next() * 0.5)));
+      const target = grid.cramped ? fewest : Math.max(fewest, Math.round(average * (0.75 + rng.next() * 0.5)));
       const cells = [seed];
       cellOwner[seed] = id;
       const frontier = new Set();
@@ -583,7 +791,7 @@
       territory.neighbours = Array.from(borders[territory.id]).sort((a, b) => a - b);
     }
 
-    return { cols, rows, size, xy, nbr, land, cellOwner, territories };
+    return { cellOwner, territories };
   }
 
   // SUMS[n][s] = chance that n dice total exactly s.
@@ -622,6 +830,309 @@
     return level - 1;
   }
 
+  /**
+   * Splits a map into exactly `parts` connected groups of territories which
+   * together cover all of them, as even in size as the map allows. Of a number
+   * of tries, the most even is returned.
+   */
+  function splitEvenly(neighbours, parts, rng) {
+    const total = neighbours.length;
+    if (parts >= total) return range(total).map((cell) => [cell]);
+    let best = null;
+    for (let tries = 0; tries < 60 && !(best && best.flaw <= 1); tries++) {
+      const groups = cutEvenly(neighbours, parts, rng);
+      const sizes = groups.map((group) => group.length);
+      // A group torn in pieces weighs more than any difference in size.
+      const torn = groups.filter((group) => connectedParts(group, (cell) => neighbours[cell].filter((n) => group.includes(n))).length > 1).length;
+      const flaw = Math.max(...sizes) - Math.min(...sizes) + total * torn;
+      if (!best || flaw < best.flaw) best = { groups, flaw };
+    }
+    return best.groups;
+  }
+
+  /**
+   * One split as `splitEvenly` describes. Each group grows from a territory on
+   * the edge of what is left, keeping compact, and does not cut what is left
+   * in two while it has a choice. A group shut in before it is big enough is
+   * let through the groups already cut, or else has the group next to it given
+   * back to be cut again; failing both it keeps what it has, and the groups
+   * still to come share out the rest afresh. The last group takes all that is
+   * left, whether or not it could reach it.
+   */
+  function cutEvenly(neighbours, parts, rng) {
+    const left = new Set(range(neighbours.length));            // territories not in a group yet
+    const among = (cells) => (cell) => neighbours[cell].filter((n) => cells.has(n));
+    const pieces = (cells) => connectedParts(Array.from(cells), among(cells));
+    const holder = new Map(range(neighbours.length).map((cell) => [cell, null]));   // territory → the group cut that holds it
+    const groups = [];
+    let givenBack = 0;                                          // groups handed back to be cut again
+
+    /** Hands back territories of the groups already cut, opening a way from `from` to `to`. Returns whether it could. */
+    const letThrough = (from, to) => {
+      const seen = new Map();                                  // a cut territory → the one before it on the way in
+      const queue = [];
+      for (const cell of from) for (const n of neighbours[cell]) if (holder.get(n) && !seen.has(n)) { seen.set(n, -1); queue.push(n); }
+      for (let at = 0; at < queue.length; at++) {
+        const cell = queue[at];
+        for (const n of neighbours[cell]) if (holder.get(n) && !seen.has(n)) { seen.set(n, cell); queue.push(n); }
+        if (!neighbours[cell].some((n) => to.has(n))) continue;
+        const way = [];
+        for (let c = cell; c !== -1; c = seen.get(c)) way.push(c);
+        // Every group handing back territories keeps some, lying together.
+        const sound = Array.from(new Set(way.map((c) => holder.get(c)))).every((g) => {
+          const kept = g.filter((c) => !way.includes(c));
+          return kept.length && pieces(new Set(kept)).length === 1;
+        });
+        if (!sound) continue;
+        for (const c of way) { const g = holder.get(c); g.splice(g.indexOf(c), 1); holder.set(c, null); left.add(c); }
+        return true;
+      }
+      return false;
+    };
+
+    while (groups.length < parts) {
+      const coming = parts - groups.length;                     // groups still to be cut, this one included
+      // This one's size: an even share of what is left, or one more for a share of the groups.
+      const size = coming === 1 ? left.size : Math.floor(left.size / coming) + (rng.next() * coming < left.size % coming ? 1 : 0);
+      // It starts on the edge of what is left, where a whole group fits if anywhere does.
+      const roomy = pieces(left).filter((piece) => piece.length >= size);
+      const from = roomy.length ? roomy.flat() : Array.from(left);
+      const around = (cell) => neighbours[cell].filter((n) => left.has(n)).length;
+      let fewest = Infinity;
+      for (const cell of from) fewest = Math.min(fewest, around(cell));
+      const seed = rng.pick(from.filter((cell) => around(cell) === fewest));
+      const group = [seed];
+      left.delete(seed);
+      const grow = () => {
+        const frontier = new Set(group.flatMap((cell) => neighbours[cell]).filter((n) => left.has(n)));
+        while (group.length < size && frontier.size) {
+          // Taking a territory must not cut what is left into more pieces if it can be helped, nor leave a small one.
+          const whole = pieces(left).length;
+          const calm = new Map(Array.from(frontier).map((cell) => {
+            const rest = pieces(new Set(Array.from(left).filter((c) => c !== cell)));
+            return [cell, rest.length > whole ? 0 : Math.min(...rest.map((piece) => piece.length))];
+          }));
+          const stillest = Math.max(...calm.values());
+          const still = Array.from(frontier).filter((cell) => calm.get(cell) === stillest);
+          const touching = (cell) => neighbours[cell].filter((n) => group.includes(n)).length;
+          let most = 0;
+          for (const cell of still) most = Math.max(most, touching(cell));
+          const cell = rng.pick(still.filter((c) => touching(c) === most));
+          frontier.delete(cell);
+          group.push(cell);
+          left.delete(cell);
+          for (const n of neighbours[cell]) if (left.has(n)) frontier.add(n);
+        }
+      };
+      for (let guard = 0; ; guard++) {
+        grow();
+        if (group.length >= size || guard >= 50) break;
+        if (letThrough(group, left)) continue;
+        // Shut in, with no way through: a group next to this one is handed back, to be cut again after it, a
+        // limited number of times: one that opens onto the rest of what is left, where there is such a group.
+        const beside = groups.filter((g) => g.some((cell) => neighbours[cell].some((n) => group.includes(n))));
+        if (!beside.length || givenBack >= 2 * parts + 8) break;
+        const [largest] = pieces(left);
+        const gates = beside.filter((g) => g.some((cell) => neighbours[cell].some((n) => largest.includes(n))));
+        const again = rng.pick(gates.length ? gates : beside);
+        givenBack++;
+        groups.splice(groups.indexOf(again), 1);
+        for (const cell of again) { holder.set(cell, null); left.add(cell); }
+      }
+      if (groups.length === parts - 1) {                        // the last group takes all that is left, reached or not
+        group.push(...left);
+        left.clear();
+      }
+      for (const cell of group) holder.set(cell, group);
+      groups.push(group);
+    }
+    return groups;
+  }
+
+  /**
+   * Deals the territories of a map among `count` players as `placement` has
+   * it, on a scale of three: every player's in one connected piece; in as many
+   * pieces as their share has room for; or scattered one by one. No two pieces
+   * of a player's touch where the map allows it. Returns [territory, player]
+   * pairs, every player's share as large as every other's, give or take a
+   * territory.
+   */
+  function deal(neighbours, count, placement, rng) {
+    const total = neighbours.length;
+    const each = Math.floor(total / count);
+    // In pieces: two or three territories to a piece, and never fewer than two pieces. With more, smaller pieces there are
+    // more ways to keep a player's apart, which few players on a large share need.
+    const pieces = placement === PLACEMENT_MIN ? 1 : placement === PLACEMENT_MAX ? total : each < 3 ? 1 : Math.max(2, Math.floor(each / 2));
+    if (pieces === 1) {                                       // one piece each: who gets which is the only question
+      const out = [];
+      for (const [player, group] of rng.shuffle(splitEvenly(neighbours, count, rng)).entries()) for (const cell of group) out.push([cell, player]);
+      return out;
+    }
+    // In pieces, the island is cut into zones and every zone into as many strips as go round, so that the pieces of the
+    // players lie interleaved. Which number of zones suits the map is tried in turn, and all of them again where pieces
+    // still touch or the shares came out uneven; scattered, every territory is a piece of its own, and a second deal is
+    // made where two of a player's still touch.
+    const scattered = placement === PLACEMENT_MAX;
+    let best = null;
+    for (let round = 0; round < 2 && !(best && best.touches === 0 && best.spread <= 1); round++) {
+      for (const zones of scattered ? [1] : [...new Set([pieces, count])]) {
+        const groups = scattered ? neighbours.map((_, cell) => [cell]) : splitEvenly(neighbours, zones, rng).flatMap((zone) => cutWithin(neighbours, zone, count * pieces / zones, rng));
+        const deal = handOut(groups, neighbours, count, pieces, rng);
+        if (!best || deal.touches < best.touches || (deal.touches === best.touches && deal.spread < best.spread)) best = deal;
+        if (best.touches === 0 && best.spread <= 1) break;
+      }
+    }
+    return best.out;
+  }
+
+  /** For each of `groups`, the groups it shares a border with. */
+  function adjoined(groups, neighbours) {
+    const unit = new Int16Array(neighbours.length);          // territory → the group it belongs to
+    groups.forEach((cells, at) => { for (const cell of cells) unit[cell] = at; });
+    return groups.map((cells, at) => [...new Set(cells.flatMap((cell) => neighbours[cell]).filter((cell) => unit[cell] !== at).map((cell) => unit[cell]))]);
+  }
+
+  /** `cells` of a map cut into `parts` connected groups, as `splitEvenly` cuts, named by the map's own territories. */
+  function cutWithin(neighbours, cells, parts, rng) {
+    const at = new Map(cells.map((cell, index) => [cell, index]));
+    const inner = cells.map((cell) => neighbours[cell].filter((n) => at.has(n)).map((n) => at.get(n)));
+    return splitEvenly(inner, parts, rng).map((group) => group.map((index) => cells[index]));
+  }
+
+  /**
+   * Deals `groups` of territories among `count` players, `pieces` each, so
+   * that as few as possible of a player's groups touch. The groups are of one
+   * size or one more as a rule, and so are the shares: who gets a share one
+   * territory larger is settled first, and so who gets the larger pieces.
+   * Returns the pairs, how many pairs of a player's groups still touch, and
+   * how far apart the shares came out.
+   */
+  function handOut(groups, neighbours, count, pieces, rng) {
+    const total = neighbours.length;
+    const sizeOf = (group) => groups[group].length;
+    const beside = adjoined(groups, neighbours);
+    const rank = rng.shuffle(range(count));
+    const share = range(count).map((player) => Math.floor(total / count) + (rank.indexOf(player) < total % count ? 1 : 0));
+    const slots = range(count).map(() => []);                  // the sizes of the pieces each player has coming
+    for (const group of groups.map((_, at) => at).sort((a, b) => sizeOf(b) - sizeOf(a))) {
+      const sum = (player) => slots[player].reduce((all, size) => all + size, 0);
+      let pick = -1;
+      for (const player of range(count)) {
+        if (slots[player].length === pieces) continue;
+        // As many pieces as the others; among equals, whoever comes closest to their share.
+        const better = pick < 0 || slots[player].length < slots[pick].length
+          || (slots[player].length === slots[pick].length && Math.abs(sum(player) + sizeOf(group) - share[player]) < Math.abs(sum(pick) + sizeOf(group) - share[pick]));
+        if (better) pick = player;
+      }
+      slots[pick].push(sizeOf(group));
+    }
+
+    /** A deal in the making: who holds what, the sizes each player still has coming, and the pieces not dealt yet. */
+    const begin = () => ({ who: new Int16Array(groups.length).fill(-1), free: slots.map((list) => list.slice()), pending: new Set(range(groups.length)) });
+    const fits = (deal, group, player) => deal.free[player].includes(sizeOf(group));
+    const clear = (deal, group, player) => !beside[group].some((g) => deal.who[g] === player);
+    /**
+     * The piece to deal next and the players it could go to: that with the fewest of them, clear of their own, the larger
+     * first among equals. Where `lenient`, a piece bordered by every player's own may go wherever a piece of its size is due.
+     */
+    const next = (deal, lenient) => {
+      let pick = -1;
+      let options = null;
+      for (const group of deal.pending) {
+        let list = range(count).filter((player) => fits(deal, group, player) && clear(deal, group, player));
+        if (!list.length && lenient) list = range(count).filter((player) => fits(deal, group, player));
+        if (options && (list.length > options.length || (list.length === options.length && sizeOf(group) <= sizeOf(pick)))) continue;
+        pick = group;
+        options = list;
+      }
+      return [pick, options];
+    };
+    const give = (deal, group, player) => {
+      deal.who[group] = player;
+      deal.free[player].splice(deal.free[player].indexOf(sizeOf(group)), 1);
+      deal.pending.delete(group);
+    };
+    const takeBack = (deal, group) => {
+      deal.free[deal.who[group]].push(sizeOf(group));
+      deal.who[group] = -1;
+      deal.pending.add(group);
+    };
+
+    /** A deal with every piece clear of its player's own, looked for by trying every choice for the most forced piece; null where there is none. */
+    const search = () => {
+      const deal = begin();
+      let steps = 3000;                                       // the search gives up on a cut that allows no such deal
+      const go = () => {
+        if (!deal.pending.size) return true;
+        if (steps-- < 0) return false;
+        const [group, options] = next(deal, false);
+        for (const player of rng.shuffle(options)) {
+          give(deal, group, player);
+          if (go()) return true;
+          takeBack(deal, group);
+        }
+        return false;
+      };
+      return go() ? deal.who : null;
+    };
+
+    /** One deal made straight through, a piece put next to its player's own where nowhere else is left. */
+    const straight = () => {
+      const deal = begin();
+      while (deal.pending.size) {
+        const [group, options] = next(deal, true);
+        give(deal, group, rng.pick(options));
+      }
+      return deal.who;
+    };
+    return dealPieces(groups, beside, count, rng, search, straight, (who, a, b) => who[a] !== who[b] && sizeOf(a) === sizeOf(b));
+  }
+
+  /**
+   * Who holds each of `groups` of territories: the deal `search` finds, with
+   * none of a player's groups touching; failing that, the deal `straight`
+   * makes, with groups for which `trade` holds then changing hands, each
+   * trade the one that leaves the fewest of a player's groups touching, until
+   * none do or nothing better is to be found. Returns the pairs, how many
+   * pairs still touch, and how far apart the largest and the smallest share are.
+   */
+  function dealPieces(groups, beside, count, rng, search, straight, trade) {
+    /** How many of a group's neighbours belong to whoever holds it. */
+    const clashesAround = (who, group) => beside[group].filter((g) => who[g] === who[group]).length;
+    const touches = (who) => groups.reduce((sum, _, group) => sum + clashesAround(who, group), 0) / 2;
+    let who = search();
+    if (!who) {
+      who = straight();
+      const finest = who.slice();
+      let finestTouch = touches(who);
+      const swap = (a, b) => { const was = who[a]; who[a] = who[b]; who[b] = was; };
+      for (let step = 0; step < 400 && finestTouch > 0; step++) {
+        const before = touches(who);
+        const crossed = range(groups.length).filter((at) => clashesAround(who, at) > 0);
+        const group = rng.pick(crossed);
+        const others = range(groups.length).filter((other) => trade(who, group, other));
+        if (!others.length) continue;                          // a size of its own: not to be traded
+        let best = null;
+        let least = Infinity;
+        for (const other of others) {
+          swap(group, other);
+          const after = touches(who);
+          swap(group, other);
+          if (after < least || (after === least && rng.next() < 0.5)) { least = after; best = other; }
+        }
+        // The cheapest trade; where every trade costs, one at random now and then, to get out of a dead end.
+        if (least < before) swap(group, best);
+        else if (rng.next() < 0.2) swap(group, rng.pick(others));
+        if (touches(who) < finestTouch) { finestTouch = touches(who); finest.set(who); }
+      }
+      who = finest;
+    }
+    const out = [];
+    for (const [group, player] of who.entries()) for (const cell of groups[group]) out.push([cell, player]);
+    const held = range(count).map((player) => groups.reduce((sum, cells, group) => sum + (who[group] === player ? cells.length : 0), 0));
+    return { out, touches: touches(who), spread: Math.max(...held) - Math.min(...held) };
+  }
+
   class Game {
     constructor(map, options) {
       const o = options || {};
@@ -646,16 +1157,19 @@
       this.turnCount = 0;               // finished player turns
       this.winner = -1;
 
-      // Territories are dealt round-robin. At the top of the scale every one of
-      // them starts with a full stack; otherwise each starts with a single die
-      // and rounds of reinforcements follow, one die per territory a player
-      // holds, set down at random on a territory of theirs with room.
+      // Territories are dealt as `placement` has it: every player's in one
+      // connected piece, in a few pieces, or scattered one by one. At the top
+      // of the scale of starting dice every one of them starts with a full
+      // stack; otherwise each starts with a single die and rounds of
+      // reinforcements follow, one die per territory a player holds, set down
+      // at random on a territory of theirs with room.
       const opening = within(o.start, START_MIN, START_MAX, START_DEFAULT);
       const rounds = openingRounds(opening, this.maxDice);
-      this.rng.shuffle(range(this.territories.length)).forEach((t, i) => {
-        this.owner[t] = i % count;
+      const placement = within(o.placement, PLACEMENT_MIN, PLACEMENT_MAX, PLACEMENT_DEFAULT);
+      for (const [t, player] of deal(this.territories.map((territory) => territory.neighbours), count, placement, this.rng)) {
+        this.owner[t] = player;
         this.dice[t] = opening === START_MAX ? this.maxDice : 1;
-      });
+      }
       for (let round = 0; round < rounds; round++) {
         for (const player of this.players) {
           const mine = this.territoriesOf(player.id);
@@ -817,7 +1331,8 @@
 
   return {
     STACK_MIN, STACK_MAX, STACK_DEFAULT, START_MIN, START_MAX, START_DEFAULT, STOCK_MAX, MIN_PLAYERS, MAX_PLAYERS, MIN_TERRITORY,
+    TERRAIN_MIN, TERRAIN_MAX, TERRAIN_DEFAULT, PLACEMENT_MIN, PLACEMENT_MAX, PLACEMENT_DEFAULT,
     MAP_COLS, MAP_ROWS, MAP_TERRITORIES, MAP_MIN_TERRITORIES, MAP_MAX_TERRITORIES, SQRT3, DIRS, CORNERS, ISLAND_REACH,
-    RNG, Game, generateMap, leastCells, openingRounds, winProbability, connectedParts, within,
+    RNG, Game, generateMap, leastCells, openingRounds, winProbability, connectedParts, splitEvenly, within,
   };
 });

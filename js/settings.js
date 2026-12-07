@@ -30,6 +30,8 @@
     territories: { fallback: rules.MAP_TERRITORIES, read: whole(rules.MAP_MIN_TERRITORIES, rules.MAP_MAX_TERRITORIES) },
     start: { fallback: rules.START_DEFAULT, read: whole(rules.START_MIN, rules.START_MAX) },
     maxDice: { fallback: rules.STACK_DEFAULT, read: whole(rules.STACK_MIN, rules.STACK_MAX) },
+    terrain: { fallback: rules.TERRAIN_DEFAULT, read: whole(rules.TERRAIN_MIN, rules.TERRAIN_MAX) },
+    placement: { fallback: rules.PLACEMENT_DEFAULT, read: whole(rules.PLACEMENT_MIN, rules.PLACEMENT_MAX) },
     speed: { fallback: 0, read: whole(0, SPEEDS.length - 1), was: ['fast', (fast) => (fast === true ? 1 : 0)] },
     sound: { fallback: true, read: flag },
     lang: { fallback: (browser) => (/^ru/i.test(browser.language || '') ? 'ru' : 'en'), read: oneOf(text.languages) },

@@ -421,10 +421,12 @@ body {
     animation: none;
   }
 
-  .overlay.overlay--menu .panel .panel__title { font-size: 22px; }   /* the title fits the column on one line */
-  .overlay.overlay--menu .panel .panel__lead { margin-bottom: 14px; }
-  .overlay.overlay--menu .panel .field { margin-bottom: 12px; }
-  .overlay.overlay--menu .panel .rules { margin-top: 14px; }
+  .overlay.overlay--menu .panel .panel__title { margin-bottom: 10px; font-size: 20px; }   /* the title fits the column on one line */
+  .overlay.overlay--menu .panel .panel__lead { display: none; }            /* the top bar has the tagline on the start screen */
+  .overlay.overlay--menu .panel .field,
+  .overlay.overlay--menu .panel .fields--pair { margin-bottom: 10px; }
+  .overlay.overlay--menu .panel .rules { margin-top: 10px; }
+  .overlay.overlay--menu .panel .panel__actions { background: var(--bg); }
 
   .side.is-menu > .players,
   .side.is-menu > .throw,
@@ -575,6 +577,19 @@ body {
 
 .overlay--menu .panel { max-height: 100%; overflow: auto; }
 
+/* On a screen too short for the whole sheet, its buttons stay in reach while
+   the settings scroll away over them. The page script marks a sheet that has
+   to scroll (`is-overflowing`): only then does the bar take room of its own
+   above the buttons. */
+.overlay--menu .panel__actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-bottom: 6px;
+  background: var(--panel);
+}
+.overlay--menu .panel.is-overflowing .panel__actions { padding-top: 8px; }
+
 /* Phones: on the start screen the sheet has the top bar's room as well, so the
    island stays in view above it and can be rerolled. (The bar is behind the
    sheet's backdrop there anyway.) On wide screens the menu sits in the side
@@ -595,7 +610,8 @@ body {
   .overlay--menu .panel { padding: 14px; }
   .overlay--menu .panel__title { margin-bottom: 6px; font-size: 20px; }
   .overlay--menu .panel__lead { display: none; }
-  .overlay--menu .field { margin-bottom: 10px; }
+  .overlay--menu .field,
+  .overlay--menu .fields--pair { margin-bottom: 10px; }
   .overlay--menu .field__label { margin-bottom: 4px; font-size: 12px; }
   .overlay--menu .btn--big { min-height: 40px; padding: 8px 10px; font-size: 15px; }
   .overlay--menu .panel__actions .btn--big { flex: 1 1 auto; }
@@ -613,18 +629,42 @@ body {
   .overlay--menu .rules { margin-top: 12px; padding-top: 10px; font-size: 14px; }
 }
 
-@media (min-width: 360px) and (max-width: 959px) {
-  /* Two short sliders go side by side, their tracks level whatever their labels take. */
-  .fields--pair { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; align-items: end; margin-bottom: 14px; }
-  .fields--pair .field { margin-bottom: 0; }
+/* Two short sliders go side by side, their tracks level whatever their labels take. */
+.fields--pair { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; align-items: end; margin-bottom: 14px; }
+.fields--pair .field { margin-bottom: 0; }
+
+/* The smallest phones, held upright: everything is set close, the two scales
+   of five go side by side, and the names under the tracks give way to the one
+   named at the label. */
+@media (max-width: 359px) and (orientation: portrait) {
+  .overlay--menu .panel { padding: 10px; }
+  .overlay--menu .panel__title { margin-bottom: 2px; }
+  .overlay--menu .panel > .field,
+  .overlay--menu .fields--pair,
+  .overlay--menu .fields--scales { margin-bottom: 6px; }
+  .overlay--menu .fields--scales { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; align-items: end; }
+  .overlay--menu .scale { display: none; }
 }
 
 /* A phone held sideways: the sheet is short and wide too, so its settings sit
-   in two columns and the rules give way, that Start stays on the screen. */
+   three to a row with the title beside the players, the rules and the names
+   under the tracks give way, and Start stays on the screen. */
 @media (max-width: 959px) and (max-height: 480px) and (orientation: landscape) {
-  .overlay--menu .panel { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; padding: 12px 16px; }
-  .overlay--menu .panel__title,
-  .overlay--menu .panel__actions { grid-column: 1 / -1; }
+  .overlay--menu .panel { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 16px; padding: 8px 16px; }
+  .overlay--menu .panel__title { order: 0; align-self: end; margin-bottom: 2px; font-size: 18px; }
+  .overlay--menu .panel__title .brand__die { display: none; }
+  .overlay--menu .field { margin-bottom: 6px; }
+  .overlay--menu .fields--pair,
+  .overlay--menu .fields--scales { display: contents; }      /* every slider is a column of its own */
+  .overlay--menu .field--players { grid-column: span 2; order: 1; }
+  .overlay--menu .field--language { order: 2; }
+  .overlay--menu .field--size { order: 3; }
+  .overlay--menu .field--stack { order: 4; }
+  .overlay--menu .field--opening { order: 5; }
+  .overlay--menu .field--terrain { order: 6; }
+  .overlay--menu .field--placement { order: 7; }
+  .overlay--menu .panel__actions { grid-column: 1 / -1; order: 8; }
+  .overlay--menu .scale,
   .overlay--menu .rules { display: none; }
 }
 
@@ -716,6 +756,7 @@ body {
 .scale span:first-child { text-align: left; }
 .scale span:last-child { text-align: right; }
 .scale .is-on { color: var(--text); font-weight: 700; }
+.scale--three { grid-template-columns: repeat(3, 1fr); }   /* a scale of three names */
 
 /* A slider: a thin track filled up to the thumb in the accent colour. */
 .range {
