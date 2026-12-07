@@ -24,7 +24,7 @@ test('a first visit has every setting at its usual value, in the browser\'s lang
       speed: 0, sound: true, lang, score: 0,
     }), String(language));
   }
-  assert.deepEqual([DW.MAP_MIN_TERRITORIES, DW.MAP_MAX_TERRITORIES, DW.STACK_MIN, DW.STACK_MAX], [10, 50, 2, 16], 'the bounds asked for');
+  assert.deepEqual([DW.MAP_MIN_TERRITORIES, DW.MAP_MAX_TERRITORIES, DW.STACK_MIN, DW.STACK_MAX], [10, 100, 2, 16], 'the bounds asked for');
   assert.equal(DW.STACK_DEFAULT, 8);
   assert.deepEqual([DW.TERRAIN_MIN, DW.TERRAIN_MAX, DW.TERRAIN_DEFAULT, DW.PLACEMENT_MIN, DW.PLACEMENT_MAX, DW.PLACEMENT_DEFAULT], [1, 5, 3, 1, 3, 3], 'terrain on a scale of five and placement on one of three, both at the middle of what there was');
 });
@@ -52,7 +52,7 @@ test('a value out of range is brought to the nearest end, and whole', () => {
     speed: settings.SPEEDS.length - 1, sound: true, lang: 'en', score: 0,
   }));
   const low = settings.load(storageOf({
-    'dicewars:players': '1', 'dicewars:territories': '99', 'dicewars:start': '8', 'dicewars:maxDice': '1', 'dicewars:speed': '-4',
+    'dicewars:players': '1', 'dicewars:territories': '999', 'dicewars:start': '8', 'dicewars:maxDice': '1', 'dicewars:speed': '-4',
     'dicewars:terrain': '-2', 'dicewars:placement': '12',
   }), {});
   assert.deepEqual(plain(low), plain({

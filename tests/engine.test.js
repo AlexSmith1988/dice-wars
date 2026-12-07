@@ -131,6 +131,23 @@ test('maps have exactly the requested number of territories', () => {
   assert.equal(DW.generateMap(new DW.RNG(2)).territories.length, DW.MAP_TERRITORIES, 'the usual number by default');
 });
 
+test('an island too large for the usual grid grows with the number of territories, and a territory keeps most of its room', () => {
+  for (const [wanted, cols, rows] of [[10, 28, 20], [50, 28, 20], [60, 31, 22], [75, 34, 24], [100, 40, 28]]) {
+    for (const terrain of [1, 3, 5]) {
+      const map = DW.generateMap(new DW.RNG(11), { territories: wanted, terrain });
+      assert.deepEqual([map.cols, map.rows], [cols, rows], `${wanted} territories, terrain ${terrain}: the grid`);
+    }
+  }
+  const own = DW.generateMap(new DW.RNG(3), { cols: 12, rows: 9, territories: 10 });
+  assert.deepEqual([own.cols, own.rows], [12, 9], 'a grid of its own is kept as it is');
+  // Up to the crowded island the territories get smaller as there are more of them; beyond it the
+  // island grows instead, so that a territory has most of the room it has on the crowded one.
+  for (const terrain of [1, 2, 3, 4, 5]) {
+    const room = (wanted) => average(maps(20, { territories: wanted, terrain }).flatMap((map) => map.territories.map((territory) => territory.cells.length)));
+    assert.ok(room(100) > room(50) * 0.85, `terrain ${terrain}: ${room(100).toFixed(1)} cells a territory against ${room(50).toFixed(1)}`);
+  }
+});
+
 test('the more territories an island is cut into, the smaller they are', () => {
   const sizes = (wanted) => {
     const cells = maps(40, { territories: wanted }).flatMap((map) => map.territories.map((territory) => territory.cells.length));

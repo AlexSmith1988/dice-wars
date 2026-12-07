@@ -8,6 +8,8 @@
   const SQRT3 = DW.SQRT3;
   const CORNERS = DW.CORNERS;
   const DIRS = DW.DIRS;
+  const MAP_COLS = DW.MAP_COLS;       // the grid an island is laid out on unless it is too large for it
+  const MAP_ROWS = DW.MAP_ROWS;
   const FONT = 'system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
   const COLORS = ['#8f6fd8', '#f0a23a', '#46b37b', '#e86a9c', '#4ea8e8', '#e9c845', '#e0554f', '#a4c23c'];
 
@@ -295,6 +297,7 @@ const FILL_MOST = 1.3;
       this.frame = [0, 0, 0, 0];   // the fitted island's extent, dice and tags included
       this.fillZoom = 1;           // how large the island would be to fill the board in one direction at least
       this.fill = false;           // to open on the island filling the board, as on a touch screen
+      this.grown = 1;              // how much larger the island is than one of the usual size: its hexagons keep their size
       this.dirty = false;          // the island wants repainting at the view in hand
     }
 
@@ -384,11 +387,18 @@ const FILL_MOST = 1.3;
       };
       const across = (wide - margin * 2) / boxW;       // the size the island would be to lie across the board
       const down = (room - margin * 2) / boxH;          // and to lie down it
-      let s = Math.max(2, Math.min(across, down, 34));
+      const fitted = Math.max(2, Math.min(across, down, 34));
+      // An island too large for the usual grid is not shrunk to fit: its hexagons keep the size they
+      // have where the usual island fits the board, and it reaches beyond the board, to be moved about.
+      const usual = Math.max(2, Math.min(across * map.cols / MAP_COLS, down * map.rows / MAP_ROWS, 34));
+      const tooLarge = usual > fitted;
+      let s = fitted;
       // Should the island, dice and all, reach under the score in the board's
       // corner, it comes down out of its way. Where the number tags would then
       // leave the board, the island shrinks until there is room; should none
-      // turn up, it comes down as far as the tags allow and no further.
+      // turn up, it comes down as far as the tags allow and no further. An
+      // island too large for the usual grid has no room to make that way: it
+      // is not shrunk.
       const comeDown = (by) => {
         for (let cell = 0; cell < map.size; cell++) this.centres[cell * 2 + 1] += by;
       };
@@ -401,7 +411,7 @@ const FILL_MOST = 1.3;
           comeDown(push);
           break;
         }
-        if (attempt === 11) {
+        if (attempt === 11 || tooLarge) {
           comeDown(Math.min(push, room - 2 - bottom));
           break;
         }
@@ -430,8 +440,8 @@ const FILL_MOST = 1.3;
       // How much larger the island would be to fill the board in one direction
       // at least, as far as the whole of it, dice and tags included, still lies
       // between the board's margins.
-      const fitted = Math.max(2, Math.min(across, down, 34));
       this.fillZoom = Math.max(1, Math.min(FILL_MOST, Math.max(across, down) / fitted, (room - margin * 2) / Math.max(1, y1 - y0)));
+      this.grown = Math.max(1, usual / fitted);
       this.home();
     }
 
@@ -456,11 +466,13 @@ const FILL_MOST = 1.3;
 
     /**
      * The view the board opens on: the whole island, or on a touch screen as
-     * much of the board as it can fill. It comes down out from under the
-     * score as far as the room below it allows, down to the board's edge.
+     * much of the board as it can fill; an island too large for the usual grid
+     * as large as keeps its hexagons the size they are on the usual one, which
+     * reaches beyond the board. It comes down out from under the score as far
+     * as the room below it allows, down to the board's edge.
      */
     home() {
-      this.zoom = this.fill ? this.fillZoom : 1;
+      this.zoom = Math.max(this.grown, this.fill ? this.fillZoom : 1);
       this.panX = 0;
       this.panY = Math.max(0, Math.min(this.underScore(), (this.h - this.cover - 2) - this.lowestTag()));
       this.settle();

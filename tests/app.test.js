@@ -1022,7 +1022,7 @@ test('the island-size slider chooses how many territories an island is cut into'
   const app = boot();
   const { diceWars } = app.context;
   assert.equal(game(app).territories.length, 27, 'the usual island by default');
-  for (const count of [50, 10, 33]) {
+  for (const count of [100, 75, 50, 10, 33]) {
     const before = game(app);
     slide(app, 'size', count);
     assert.equal(game(app).territories.length, count, `${count} territories`);
@@ -1033,17 +1033,18 @@ test('the island-size slider chooses how many territories an island is cut into'
     assert.equal(app.saved.get('dicewars:territories'), String(count), 'and the choice is remembered');
     assert.doesNotThrow(() => app.draw(), 'the board paints');
   }
+  assert.equal(app.el('size').max, '100', 'the slider reaches a hundred');
 
-  slide(app, 'size', 50);
+  slide(app, 'size', 100);
   app.el('reroll').dispatch('click');
-  assert.equal(game(app).territories.length, 50, 'Another island keeps to the size');
+  assert.equal(game(app).territories.length, 100, 'Another island keeps to the size');
   app.el('start').dispatch('click');
-  assert.equal(game(app).territories.length, 50, 'and so does the game that starts');
+  assert.equal(game(app).territories.length, 100, 'and so does the game that starts');
   for (let rounds = 0; diceWars.app.phase !== 'human' && diceWars.app.phase !== 'over'; rounds++) {
-    assert.ok(rounds < 400, 'the game on fifty territories gets going');
+    assert.ok(rounds < 400, 'the game on a hundred territories gets going');
     app.runUntilIdle();
   }
-  assert.equal(game(app).territories.length, 50);
+  assert.equal(game(app).territories.length, 100);
 });
 
 test('the island size chosen is kept for the next visit', () => {
@@ -1051,7 +1052,7 @@ test('the island size chosen is kept for the next visit', () => {
   assert.equal(game(again).territories.length, 34);
   assert.equal(again.el('size').value, '34');
   assert.equal(again.el('size-value').textContent, '34 territories');
-  for (const [kept, count] of [['100', 50], ['3', 10], ['12.9', 12], ['"big"', 27], ['null', 27]]) {
+  for (const [kept, count] of [['100', 100], ['150', 100], ['0', 10], ['3', 10], ['12.9', 12], ['"big"', 27], ['null', 27]]) {
     const app = boot({ stored: { 'dicewars:territories': kept } });
     assert.equal(game(app).territories.length, count, kept);
   }
@@ -1735,10 +1736,10 @@ function spotOf(app, id) {
   return { clientX: x, clientY: y };
 }
 
-/** Puts a known island on the board of a booted page, wherever the game stands. */
-function layIsland(app, seed) {
+/** Puts a known island on the board of a booted page, wherever the game stands: the usual size, or `territories` of them. */
+function layIsland(app, seed, territories) {
   const { diceWars } = app.context;
-  diceWars.app.game = new diceWars.DW.Game(diceWars.DW.generateMap(new diceWars.DW.RNG(seed)), { players: 7, rng: new diceWars.DW.RNG(seed), human: 0 });
+  diceWars.app.game = new diceWars.DW.Game(diceWars.DW.generateMap(new diceWars.DW.RNG(seed), territories ? { territories } : {}), { players: 7, rng: new diceWars.DW.RNG(seed), human: 0 });
   diceWars.renderer.setGame(diceWars.app.game);
   return diceWars.renderer;
 }
@@ -1973,6 +1974,41 @@ test('on a touch screen the island in play fills the board it is given, as far a
       assert.ok(Math.abs(renderer.zoom - 1.3) < 1e-12 || land(renderer) >= width - spare - 1 || bottom - top >= height - spare - 1,
         `${name}, seed ${seed}: as far as a third larger, or until it fills the board (${land(renderer).toFixed(0)} wide on a board of ${width})`);
     }
+  }
+});
+
+test('an island too large for the usual grid keeps the size of its hexagons and reaches beyond the board, and the map is moved to see it all', () => {
+  const screen = { board: { left: 0, top: 0, width: 1000, height: 700 }, panel: { left: 1020, top: 0, width: 272, height: 700 } };
+  for (const touch of [false, true]) {
+    const app = boot({ ...screen, touch });
+    const { renderer } = app.context.diceWars;
+    startIntoHumanTurn(app);
+    const board = app.el('board');
+    const name = touch ? 'touch' : 'mouse';
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const usual = layIsland(app, seed, 50);
+      assert.ok(usual.grown === 1, `${name}, seed ${seed}: an island of the usual size is not grown`);
+      for (const [count, atLeast] of [[75, 1.15], [100, 1.35]]) {
+        const grown = layIsland(app, seed, count);
+        assert.ok(grown.zoom >= atLeast, `${name}, ${count} territories, seed ${seed}: opened larger than the board has room for (${grown.zoom.toFixed(2)})`);
+        const ratio = grown.s * grown.zoom / (usual.s * usual.zoom);
+        assert.ok(Math.abs(ratio - 1) < 0.12, `${name}, ${count} territories, seed ${seed}: hexagons as large as on an island of the usual size (${ratio.toFixed(2)})`);
+        const [left, top, right, bottom] = reachOf(grown);
+        assert.ok(left < 0 && right > 1000, `${name}, ${count} territories, seed ${seed}: it reaches beyond the board on either side`);
+      }
+    }
+    layIsland(app, 3, 100);
+    const [wasLeft, , wasRight] = reachOf(renderer);
+    assert.ok(wasRight > 1000, `${name}: the island reaches beyond the board on the right`);
+    board.dispatch('pointerdown', { pointerId: 7, pointerType: 'mouse', button: 2, clientX: 500, clientY: 350 });
+    board.dispatch('pointermove', { pointerId: 7, pointerType: 'mouse', button: 2, clientX: 300, clientY: 350 });
+    board.dispatch('pointerup', { pointerId: 7, pointerType: 'mouse', button: 2, clientX: 300, clientY: 350 });
+    let [left, , right] = reachOf(renderer);
+    assert.ok(nearly(left, wasLeft - 200) && nearly(right, wasRight - 200) && right <= 1000, `${name}: the map follows, and what lay beyond the board on the right comes into view`);
+    for (let i = 0; i < 60; i++) board.dispatch('wheel', { deltaY: 100, deltaMode: 0, clientX: 500, clientY: 350 });
+    assert.ok(Math.abs(renderer.zoom - 1) < 1e-9, `${name}: zooming out brings the whole island into view`);
+    [left, , right] = reachOf(renderer);
+    assert.ok(left >= -1e-6 && right <= 1000 + 1e-6, `${name}: whole, it lies on the board`);
   }
 });
 

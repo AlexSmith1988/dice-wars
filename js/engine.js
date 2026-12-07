@@ -30,10 +30,14 @@
   const MAP_COLS = 28;
   const MAP_ROWS = 20;
   // An island is cut into 27 territories unless another number is chosen, which
-  // may be anywhere from 10 to 50.
+  // may be anywhere from 10 to 100. Up to `MAP_CROWDED` of them the island is
+  // of one size and the territories the smaller the more there are; beyond it
+  // the island grows with the count, and a territory keeps the room it has
+  // on the crowded island.
   const MAP_TERRITORIES = 27;
   const MAP_MIN_TERRITORIES = 10;
-  const MAP_MAX_TERRITORIES = 50;
+  const MAP_MAX_TERRITORIES = 100;
+  const MAP_CROWDED = 50;
   const SQRT3 = Math.sqrt(3);
   const TAU = Math.PI * 2;
   const SECTOR = Math.PI / 3;               // the angle between a hexagon and each neighbour
@@ -523,9 +527,11 @@
    */
   function generateMap(rng, options) {
     const o = options || {};
-    const cols = o.cols || MAP_COLS;
-    const rows = o.rows || MAP_ROWS;
     const wanted = Math.max(1, Math.floor(o.territories) || MAP_TERRITORIES);
+    // A grid of the usual shape, its room growing with the island: unless the grid is given.
+    const spread = o.cols || o.rows ? 1 : Math.sqrt(Math.max(1, wanted / MAP_CROWDED));
+    const cols = o.cols || Math.round(MAP_COLS * spread);
+    const rows = o.rows || Math.round(MAP_ROWS * spread);
     const size = cols * rows;
 
     const xy = new Float64Array(size * 2);
@@ -850,6 +856,15 @@
     return best.groups;
   }
 
+  // Room for what `cutEvenly` tells of what is left, made over again only for a larger map than
+  // any cut so far: no cut is made within a cut.
+  const marks = { pass: 0, cameTo: null, leadsTo: null, under: null, above: null, step: null, tree: null, loose: null };
+  const mark = (n) => {
+    if (marks.under && marks.under.length >= n) return;
+    for (const name of ['cameTo', 'leadsTo', 'under', 'above', 'step', 'tree']) marks[name] = new Int32Array(n);
+    marks.loose = new Int32Array(n * 3);
+  };
+
   /**
    * One split as `splitEvenly` describes. Each group grows from a territory on
    * the edge of what is left, keeping compact, and does not cut what is left
@@ -863,6 +878,81 @@
     const left = new Set(range(neighbours.length));            // territories not in a group yet
     const among = (cells) => (cell) => neighbours[cell].filter((n) => cells.has(n));
     const pieces = (cells) => connectedParts(Array.from(cells), among(cells));
+    // What taking a territory would make of what is left, as `pieces` tells of what is left without
+    // it: for every territory of `edge` at once, in one pass over what is left instead of one for
+    // each. A tree is laid over every piece of it, and a territory taken out of its tree leaves a
+    // piece of its own for every branch under it that leads no higher than itself, and one for all
+    // the rest. Each gets how many pieces that makes and the smallest of them, 0 where they come
+    // out more than there are.
+    const outcomes = (edge) => {
+      const n = neighbours.length;
+      mark(n);
+      const { cameTo, leadsTo, under, above, step, tree, loose } = marks;
+      marks.pass += n + 1;
+      let tick = marks.pass;                               // stamps of this pass: nothing older counts as come to
+      const enter = (cell, root) => {
+        cameTo[cell] = leadsTo[cell] = ++tick;
+        under[cell] = 1;
+        tree[cell] = root;
+        loose[cell * 3] = 0;
+        loose[cell * 3 + 1] = 0;
+        loose[cell * 3 + 2] = n + 1;                       // no branch yet: more than any piece holds
+      };
+      const sizes = [];                                    // the pieces of what is left, and the root of the tree on each
+      const roots = [];
+      const way = [];                                      // the branch being walked down, its root at the bottom
+      for (const cell of left) {
+        if (cameTo[cell] > marks.pass) continue;
+        enter(cell, cell);
+        above[cell] = -1;
+        step[cell] = 0;
+        way.push(cell);
+        while (way.length) {
+          const at = way[way.length - 1];
+          const list = neighbours[at];
+          let down = false;
+          while (step[at] < list.length) {
+            const other = list[step[at]++];
+            if (!left.has(other) || other === above[at]) continue;   // taken already, or the way up
+            if (cameTo[other] > marks.pass) {                       // come to before: a way back up from here
+              leadsTo[at] = Math.min(leadsTo[at], cameTo[other]);
+              continue;
+            }
+            enter(other, tree[at]);
+            above[other] = at;
+            step[other] = 0;
+            way.push(other);
+            down = true;
+            break;
+          }
+          if (down) continue;
+          way.pop();                                       // nothing left under it
+          const up = above[at];
+          if (up < 0) {
+            sizes.push(under[at]);
+            roots.push(at);
+            continue;
+          }
+          under[up] += under[at];
+          leadsTo[up] = Math.min(leadsTo[up], leadsTo[at]);
+          if (leadsTo[at] >= cameTo[up]) {                 // this branch leads no higher than the one above it
+            loose[up * 3]++;
+            loose[up * 3 + 1] += under[at];
+            loose[up * 3 + 2] = Math.min(loose[up * 3 + 2], under[at]);
+          }
+        }
+      }
+      const out = new Map();
+      for (const cell of edge) {
+        const root = tree[cell];
+        const rest = under[root] - 1 - loose[cell * 3 + 1];   // what is left of its own piece once it is taken
+        const count = sizes.length - 1 + loose[cell * 3] + (rest > 0 ? 1 : 0);
+        let least = Math.min(rest > 0 ? rest : n + 1, loose[cell * 3] ? loose[cell * 3 + 2] : n + 1);
+        for (let at = 0; at < sizes.length; at++) if (roots[at] !== root) least = Math.min(least, sizes[at]);
+        out.set(cell, count > sizes.length ? 0 : least > n ? Infinity : least);
+      }
+      return out;
+    };
     const holder = new Map(range(neighbours.length).map((cell) => [cell, null]));   // territory → the group cut that holds it
     const groups = [];
     let givenBack = 0;                                          // groups handed back to be cut again
@@ -907,11 +997,7 @@
         const frontier = new Set(group.flatMap((cell) => neighbours[cell]).filter((n) => left.has(n)));
         while (group.length < size && frontier.size) {
           // Taking a territory must not cut what is left into more pieces if it can be helped, nor leave a small one.
-          const whole = pieces(left).length;
-          const calm = new Map(Array.from(frontier).map((cell) => {
-            const rest = pieces(new Set(Array.from(left).filter((c) => c !== cell)));
-            return [cell, rest.length > whole ? 0 : Math.min(...rest.map((piece) => piece.length))];
-          }));
+          const calm = outcomes(frontier);
           const stillest = Math.max(...calm.values());
           const still = Array.from(frontier).filter((cell) => calm.get(cell) === stillest);
           const touching = (cell) => neighbours[cell].filter((n) => group.includes(n)).length;
@@ -1098,7 +1184,7 @@
    */
   function dealPieces(groups, beside, count, rng, search, straight, trade) {
     /** How many of a group's neighbours belong to whoever holds it. */
-    const clashesAround = (who, group) => beside[group].filter((g) => who[g] === who[group]).length;
+    const clashesAround = (who, group) => beside[group].reduce((sum, g) => sum + (who[g] === who[group]), 0);
     const touches = (who) => groups.reduce((sum, _, group) => sum + clashesAround(who, group), 0) / 2;
     let who = search();
     if (!who) {
@@ -1106,24 +1192,50 @@
       const finest = who.slice();
       let finestTouch = touches(who);
       const swap = (a, b) => { const was = who[a]; who[a] = who[b]; who[b] = was; };
+      // The groups whose clashes a trade of two can change: the two and all around them, each told
+      // once. What a trade would make of the whole is told from these alone, not from every group.
+      const changed = [];
+      const counted = new Int32Array(groups.length);
+      let telling = 0;
+      const around = (a, b) => {
+        telling++;
+        changed.length = 0;
+        for (const g of [a, b, ...beside[a], ...beside[b]]) {
+          if (counted[g] === telling) continue;
+          counted[g] = telling;
+          changed.push(g);
+        }
+        return clashesAmong();
+      };
+      const clashesAmong = () => changed.reduce((sum, g) => sum + clashesAround(who, g), 0);
+      let before = touches(who);
       for (let step = 0; step < 400 && finestTouch > 0; step++) {
-        const before = touches(who);
         const crossed = range(groups.length).filter((at) => clashesAround(who, at) > 0);
         const group = rng.pick(crossed);
         const others = range(groups.length).filter((other) => trade(who, group, other));
         if (!others.length) continue;                          // a size of its own: not to be traded
         let best = null;
         let least = Infinity;
+        let after = before;
         for (const other of others) {
+          const was = around(group, other);
           swap(group, other);
-          const after = touches(who);
+          const now = before + (clashesAmong() - was) / 2;
           swap(group, other);
-          if (after < least || (after === least && rng.next() < 0.5)) { least = after; best = other; }
+          if (now < least || (now === least && rng.next() < 0.5)) { least = now; best = other; }
         }
         // The cheapest trade; where every trade costs, one at random now and then, to get out of a dead end.
-        if (least < before) swap(group, best);
-        else if (rng.next() < 0.2) swap(group, rng.pick(others));
-        if (touches(who) < finestTouch) { finestTouch = touches(who); finest.set(who); }
+        if (least < before) {
+          swap(group, best);
+          after = least;
+        } else if (rng.next() < 0.2) {
+          const other = rng.pick(others);
+          const was = around(group, other);
+          swap(group, other);
+          after = before + (clashesAmong() - was) / 2;
+        }
+        before = after;
+        if (after < finestTouch) { finestTouch = after; finest.set(who); }
       }
       who = finest;
     }
