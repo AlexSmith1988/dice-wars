@@ -26,19 +26,40 @@
   const STOCK_MAX = 64;        // reinforcements a player can bank
   const MIN_PLAYERS = 2;
   const MAX_PLAYERS = 8;
-  const MIN_TERRITORY = 6;     // the usual fewest cells in a territory; less where the land has to go round
-  const MAP_COLS = 28;
+  const MAP_COLS = 28;         // the grid the usual island takes the shape of its grid of tiles from
   const MAP_ROWS = 20;
   // An island is cut into 27 territories unless another number is chosen, which
-  // may be anywhere from 10 to 100. Up to `MAP_CROWDED` of them the island is
-  // of one size and the territories the smaller the more there are; beyond it
-  // the island grows with the count, faster and faster, so that a territory of
-  // the largest island has four times the room it has on the crowded one: a
-  // full tower of dice and its number stand on their own ground.
+  // may be anywhere from 10 to 100. A territory is always `TERRITORY_CELLS`
+  // hexagons, lying within `TERRITORY_ACROSS` of them across and as many rows
+  // deep, on every level of the terrain scale and on an island of any size; so
+  // the island grows with the number of its territories, a full tower of dice
+  // and its number standing on their own ground.
   const MAP_TERRITORIES = 27;
   const MAP_MIN_TERRITORIES = 10;
   const MAP_MAX_TERRITORIES = 100;
-  const MAP_CROWDED = 50;
+  const TERRITORY_CELLS = 16;
+  const TERRITORY_ACROSS = 6;
+  // An island is made of its territories: each is a tile of these sixteen
+  // hexagons, by their place on the lattice the tiles lie on, in axial
+  // coordinates (columns counted straight down the grid). The tiles lie
+  // `TILE_SPACING` hexagons apart either way, so that side by side they take
+  // the plane with no gap between them and none overlapping.
+  const TILE = [
+    [0, -2], [1, -2],
+    [-1, -1], [0, -1], [1, -1], [2, -1],
+    [-2, 0], [-1, 0], [0, 0], [1, 0],
+    [-2, 1], [-1, 1], [0, 1], [1, 1],
+    [-2, 2], [-1, 2],
+  ];
+  const TILE_SPACING = 4;
+  // How much of a grid of tiles the shapers fill, on each level of the terrain
+  // scale: what sizes the grid of tiles for a number of territories.
+  const TILE_FILL = { 1: 0.47, 2: 0.44, 3: 0.42, 4: 0.4, 5: 0.26 };
+  // The borders between territories are jogged: so many times over, and along
+  // this share of the borders a cell changes places with one of its neighbour's.
+  const TILE_JOGS = 2;
+  const TILE_JOG_CHANCE = 0.6;
+  const USUAL_TILES_HALF_H = 3.4;    // half the height of the usual island's grid of tiles: what the features of an island are sized by
   const SQRT3 = Math.sqrt(3);
   const TAU = Math.PI * 2;
   const SECTOR = Math.PI / 3;               // the angle between a hexagon and each neighbour
@@ -48,7 +69,7 @@
   const ISLAND_REACH = { x: 0.93, y: 0.9 };
   const ISLAND_FILL = 0.7;
 
-  // The first three levels of the terrain scale are islands of one to three
+  // The first four levels of the terrain scale are islands of one to three
   // lobes, with features built on and carved out. Of each feature: the chance
   // of none at all, then the fewest and the most there may be. Of the lobes:
   // the chance of one, then of two rather than three. The rim wobbles less on
@@ -57,16 +78,16 @@
     1: { wobble: 0.07, lobes: [1, 0], linked: 0, arms: [1, 0, 0], lakes: [1, 0, 0], bites: [1, 0, 0], inlets: [1, 0, 0], big: false },
     2: { wobble: 0.12, lobes: [0.6, 1], linked: 0.25, arms: [0, 1, 3], lakes: [0.55, 1, 1], bites: [0.5, 1, 1], inlets: [0.6, 1, 1], big: false },
     3: { wobble: 0.16, lobes: [0.34, 0.6], linked: 0.5, arms: [0, 2, 5], lakes: [0.3, 1, 3], bites: [0.3, 1, 2], inlets: [0.4, 1, 2], big: true },
+    4: { wobble: 0.2, lobes: [0.2, 0.5], linked: 0.5, arms: [0, 3, 6], lakes: [0.15, 2, 4], bites: [0.15, 2, 3], inlets: [0.25, 2, 3], big: true },
   };
-  // The last two are networks: chambers of land so wide, so many of them and
-  // so many at least, joined by corridors at least `corridor`'s first number
-  // of cells wide, and one wider now and then by its second, that wander by
+  // The last is a network: chambers of land so wide, so many of them and so
+  // many at least, joined by corridors at least `corridor`'s first number of
+  // tiles wide, and one wider now and then by its second, that wander by
   // `wander` on their way; `fill` is how much of the island's reach is land.
   const NETWORKED = {
-    4: { chambers: [6, 9], radius: [2.1, 3.0], corridor: [2, 0.5], links: 2, wander: 0.6, fill: 0.56 },
     5: { chambers: [9, 12], radius: [1.6, 2.2], corridor: [1, 0.3], links: 3, wander: 1.0, fill: 0.42 },
   };
-  const NETWORK_FROM = 4;      // the level from which islands are networks
+  const NETWORK_FROM = 5;      // the level from which islands are networks
 
   // Pointy-top hexagons on offset rows; odd rows sit half a step to the right.
   // `edge` names the two corners (see CORNERS) that face that neighbour.
@@ -145,18 +166,22 @@
   }
 
   /**
-   * The island's outline, as a mask of land cells, for the first three levels
-   * of the terrain scale: one to three lobes, side by side or linked by a
+   * The island's outline, as a mask of tiles, for the first three levels of
+   * the terrain scale: one to three lobes, side by side or linked by a
    * narrow neck, with arms reaching out into the sea, lakes hollowed out of
    * the middle and bites taken out of the shore. How much of each there is
-   * comes from `style`. An island that comes out too small is dealt again.
+   * comes from `style`; each is drawn the size of a territory or a few, on
+   * an island of the usual number of them, and larger on a larger island.
+   * An island with less land than `least`, or than the usual share of its
+   * reach, is dealt again, up to twelve times.
    */
-  function shapeIsland(rng, grid, style) {
+  function shapeIsland(rng, grid, style, least = 0) {
     const { size, xy, nbr, neighboursOf, halfW, halfH } = grid;
     const limit = { x: halfW * ISLAND_REACH.x, y: halfH * ISLAND_REACH.y };
     const at = (cell) => [xy[cell * 2], xy[cell * 2 + 1]];
     const inReach = ([x, y]) => Math.hypot((x - halfW) / limit.x, (y - halfH) / limit.y) < 1;
-    const least = Math.round(ISLAND_FILL * reachCells(halfW, halfH));
+    const fewest = Math.max(least, Math.round(ISLAND_FILL * reachCells(halfW, halfH)));
+    const scale = halfH / USUAL_TILES_HALF_H;     // this grid of tiles against the usual island's
     const roll = () => rng.next() * TAU;
     /** How many of a feature this island has: none at all, or from the fewest up to the most. */
     const many = ([none, least, most]) => (rng.next() < none ? 0 : least + rng.int(most - least + 1));
@@ -250,7 +275,7 @@
     };
 
     let best = null;
-    for (let attempt = 0; attempt < 12 && !(best && best.count >= least); attempt++) {
+    for (let attempt = 0; attempt < 12 && !(best && best.count >= fewest); attempt++) {
       land.fill(0);
       arm.fill(0);
 
@@ -284,14 +309,14 @@
         land.fill(0);
         arm.fill(0);
         for (const piece of pieces) lobe(halfW + piece.x * grown, halfH + piece.y * grown, piece.a * grown, piece.b * grown, piece.twist, fill);
-        if (necks) neck([halfW + necks[0].x * grown, halfH + necks[0].y * grown], [halfW + necks[1].x * grown, halfH + necks[1].y * grown], 1 + rng.next() * 0.7);
+        if (necks) neck([halfW + necks[0].x * grown, halfH + necks[0].y * grown], [halfW + necks[1].x * grown, halfH + necks[1].y * grown], (0.3 + rng.next() * 0.25) * scale);
         const covered = land.reduce((total, value) => total + value, 0);
         if (covered >= aim || grown >= 1.4) break;
         grown = Math.min(grown * 1.35, grown * Math.sqrt(aim / covered));
       }
 
       // Arms reaching out from the shore: spits, peninsulas and sandbars. The
-      // first is always a long, thin one, so that every island has an appendix.
+      // first is always a thin one, so that every island has an appendix.
       // An arm that is stopped at once is no more than a nub, and is undone.
       for (let i = 0, n = many(style.arms); i < n; i++) {
         const coast = shore();
@@ -303,7 +328,7 @@
         const added = [];
         const spit = (c) => { widen(c); added.push(c); };
         spit(cell);
-        walk(cell, heading, i ? 3 + rng.int(7) : 5 + rng.int(6), i ? [1, 1, 2, 2, 3][rng.int(5)] : 1 + rng.int(2), (c) => !land[c], spit, 2);
+        walk(cell, heading, Math.max(1, Math.round((i ? 2 + rng.int(3) : 1 + rng.int(2)) * scale)), Math.max(1, Math.round((i ? [1, 1, 2, 2, 3][rng.int(5)] : 1 + rng.int(2)) * scale)), (c) => !land[c], spit, 2);
         if (added.length < 2) for (const c of added) {
           land[c] = 0;
           arm[c] = 0;
@@ -313,8 +338,8 @@
       // Lakes in the middle of the land, with a rim of land left around each.
       const depth = depths();
       for (let i = 0, n = many(style.lakes); i < n; i++) {
-        const radius = Math.min(limit.y * 0.42, style.big && rng.next() < 0.25 ? 3.4 + rng.next() * 1.6 : 1.9 + rng.next() * 1.4);
-        const need = Math.ceil((radius + 1.9) / SQRT3) + 1;
+        const radius = Math.min(limit.y * 0.42, (style.big && rng.next() < 0.25 ? 1 + rng.next() * 0.5 : 0.6 + rng.next() * 0.45) * scale);
+        const need = Math.ceil((radius + 0.7 * scale) / SQRT3) + 1;
         const deep = [];
         for (let cell = 0; cell < size; cell++) if (land[cell] && depth[cell] >= need) deep.push(cell);
         if (!deep.length) continue;
@@ -327,7 +352,7 @@
         const coast = shore();
         if (!coast.length) break;
         const [x, y] = at(rng.pick(neighboursOf(rng.pick(coast)).filter((c) => !land[c])));
-        const radius = style.big && rng.next() < 0.25 ? 3.2 + rng.next() * 2 : 1.6 + rng.next() * 1.6;
+        const radius = (style.big && rng.next() < 0.25 ? 1 + rng.next() * 0.6 : 0.5 + rng.next() * 0.5) * scale;
         lobe(x, y, radius, radius * (0.9 + rng.next() * 0.2), roll(), clear);
       }
 
@@ -340,9 +365,9 @@
         const heading = Math.atan2(at(mouth)[1] - at(outside)[1], at(mouth)[0] - at(outside)[0]);
         let run = 0;                                // how far the land runs in that direction
         for (let cell = mouth; cell >= 0 && land[cell] && !arm[cell]; cell = nbr[cell * 6 + toward(heading)]) run++;
-        if (run < 4) continue;
+        if (run < 2) continue;
         clear(mouth);
-        walk(mouth, heading, Math.floor(run * (0.35 + rng.next() * 0.3)), rng.next() < 0.5 ? 1 : 2, (c) => land[c] && !arm[c], clear, 1);
+        walk(mouth, heading, Math.max(1, Math.floor(run * (0.35 + rng.next() * 0.3))), 1, (c) => land[c] && !arm[c], clear, 1);
       }
 
       // Trim stray cells, never the tip of an arm, then keep only the largest landmass.
@@ -363,14 +388,6 @@
     return best.land;
   }
 
-  /**
-   * The fewest cells a territory may have when `cells` of land are cut into
-   * `wanted` territories: the usual minimum or, on a crowded island, less.
-   */
-  function leastCells(cells, wanted) {
-    return Math.max(3, Math.min(MIN_TERRITORY, Math.floor((cells / wanted) * 0.6)));
-  }
-
   /** How many hexagons fit in the ellipse an island of this grid stays inside. */
   function reachCells(halfW, halfH) {
     return Math.PI * halfW * ISLAND_REACH.x * halfH * ISLAND_REACH.y / (1.5 * SQRT3);
@@ -380,10 +397,10 @@
    * The island's outline, as a mask of land cells, for the last two levels of
    * the terrain scale: a network of chambers of land joined by corridors, with
    * sea between them. Every chamber is linked to its nearest ones; then more
-   * corridors and chambers are added until there is land enough for `wanted`
-   * territories to be cut out of it.
+   * corridors and chambers are added until there are at least `least` cells
+   * of land, or as many as the reach of the grid holds.
    */
-  function shapeWeb(rng, grid, style, wanted) {
+  function shapeWeb(rng, grid, style, least) {
     const { size, xy, nbr, neighboursOf, halfW, halfH } = grid;
     const limit = { x: halfW * ISLAND_REACH.x, y: halfH * ISLAND_REACH.y };
     const at = (cell) => [xy[cell * 2], xy[cell * 2 + 1]];
@@ -392,7 +409,7 @@
     // Chambers are sized and counted for the usual grid; a smaller one gets smaller and fewer.
     const cells = reachCells(halfW, halfH);
     const scale = Math.sqrt(cells / reachCells(SQRT3 * (MAP_COLS - 0.5) / 2, 1.5 * (MAP_ROWS - 1) / 2));
-    const aim = Math.max(style.fill * cells, wanted * 3.5 + 6);
+    const aim = Math.max(style.fill * cells, least);
     const first = Math.max(2, Math.round((style.chambers[0] + rng.int(style.chambers[1] - style.chambers[0] + 1)) * scale * scale));
 
     let land = new Uint8Array(size);
@@ -520,24 +537,9 @@
     return land;
   }
 
-  /**
-   * Builds a random island of irregular territories on a hex grid, cut into
-   * exactly `options.territories` of them, its land as `options.terrain` has
-   * it on the terrain scale.
-   * Returns cell geometry plus `territories`: { id, cells, centre, neighbours }.
-   */
-  function generateMap(rng, options) {
-    const o = options || {};
-    const wanted = Math.max(1, Math.floor(o.territories) || MAP_TERRITORIES);
-    // A grid of the usual shape, its room growing with the island: unless the grid is given. Past the
-    // crowded count a territory's room grows with the square of the count: twice the territories, four
-    // times the room.
-    const beyond = Math.max(1, wanted / MAP_CROWDED);
-    const spread = o.cols || o.rows ? 1 : beyond * Math.sqrt(beyond);
-    const cols = o.cols || Math.round(MAP_COLS * spread);
-    const rows = o.rows || Math.round(MAP_ROWS * spread);
+  /** The grid a map is laid out on: `cols` by `rows` pointy-top hexagons on offset rows, each with its place and its neighbours. */
+  function layGrid(cols, rows, wanted) {
     const size = cols * rows;
-
     const xy = new Float64Array(size * 2);
     const nbr = new Int32Array(size * 6).fill(-1);
     for (let r = 0; r < rows; r++) {
@@ -561,220 +563,250 @@
       }
       return out;
     };
-    const grid = {
+    return {
       cols, rows, wanted, size, xy, nbr, neighboursOf,
       halfW: SQRT3 * (cols - 0.5) / 2,
       halfH: 1.5 * (rows - 1) / 2,
     };
+  }
 
-    // The island, and the territories it is cut into. Land too crowded for the
-    // count is cut a second time, into the smallest territories allowed, and
-    // the surplus merges. Land too awkward altogether is dealt again: the
-    // closest cut of eight islands is kept.
-    const terrain = within(o.terrain, TERRAIN_MIN, TERRAIN_MAX, TERRAIN_DEFAULT);
-    const style = terrain >= NETWORK_FROM ? NETWORKED[terrain] : LOBED[terrain];
-    let closest = null;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const land = terrain >= NETWORK_FROM ? shapeWeb(rng, grid, style, wanted) : shapeIsland(rng, grid, style);
-      const cut = Object.assign({ land }, grid, cutIsland(rng, Object.assign({ land }, grid)));
-      if (cut.territories.length < wanted) Object.assign(cut, cutIsland(rng, Object.assign({ land, cramped: true }, grid)));
-      const off = Math.abs(cut.territories.length - wanted);
-      if (off === 0) return cut;
-      if (!closest || off < Math.abs(closest.territories.length - wanted)) closest = cut;
+  /** Whether the land would stay in one piece without `cell`. */
+  function spared(land, grid, cell) {
+    const around = grid.neighboursOf(cell).filter((n) => land[n]);
+    if (around.length < 2) return true;
+    const seen = new Set([around[0]]);
+    let left = around.length - 1;
+    for (let q = 0, queue = [around[0]]; q < queue.length && left; q++) {
+      for (const n of grid.neighboursOf(queue[q])) {
+        if (n === cell || !land[n] || seen.has(n)) continue;
+        seen.add(n);
+        queue.push(n);
+        if (around.includes(n)) left--;
+      }
     }
-    return closest;
+    return left === 0;
   }
 
   /**
-   * Cuts an island's land into `grid.wanted` connected territories as nearly
-   * as it can: { cellOwner, territories }. The count is exact unless the land
-   * is too awkward to divide so.
+   * Jogs the borders of the territories of an island made of tiles, whose
+   * cells each territory holds in `cells` and whose land and owners are
+   * `land` and `owner`, so that neither the territories nor the coast are
+   * all of one shape:
+   * - Between neighbours, along some borders a cell of one territory changes
+   *   places with a cell of the other.
+   * - Along the coast, on the part of some territories a cell that sticks out
+   *   into the sea is given up for a cell of sea that the territory's land
+   *   lies round.
+   * A trade is made only if the island and both (or the one) territories stay
+   * in one piece, no cell of the coast is left with fewer than three cells of
+   * land beside it, and every territory stays within `TERRITORY_ACROSS` of
+   * its cells across and as many rows down; the cells change nothing else.
    */
-  function cutIsland(rng, grid) {
-    const { wanted, size, xy, nbr, neighboursOf, land } = grid;
-    const landCells = [];
-    for (let i = 0; i < size; i++) if (land[i]) landCells.push(i);
+  function jogBorders(rng, grid, land, owner, cells) {
+    const { cols, neighboursOf } = grid;
+    const rowOf = (cell) => Math.floor(cell / cols);
+    const colOf = (cell) => cell % cols;
+    const beside = (cell, at) => neighboursOf(cell).some((n) => land[n] && owner[n] === at);
+    const landBeside = (cell, without) => neighboursOf(cell).filter((n) => n !== without && land[n]).length;
 
-    // First regions grow from random seeds, preferring cells that touch the
-    // young territory twice so shapes stay compact. None may be smaller than
-    // `fewest`: the usual minimum or, on a crowded island, as much as the land
-    // allows. A cramped cut makes every one as small as that from the start,
-    // for land with more room in it for the count than shapes to go round.
-    const cellOwner = new Int16Array(size).fill(-1);
-    const fewest = leastCells(landCells.length, wanted);
-    const average = landCells.length / wanted;
-    const touches = (cell, owner) => neighboursOf(cell).filter((n) => land[n] && cellOwner[n] === owner).length;
-    let id = 0;
-    for (const seed of rng.shuffle(landCells)) {
-      if (cellOwner[seed] !== -1) continue;
-      const target = grid.cramped ? fewest : Math.max(fewest, Math.round(average * (0.75 + rng.next() * 0.5)));
-      const cells = [seed];
-      cellOwner[seed] = id;
-      const frontier = new Set();
-      const offer = (cell) => {
-        for (const n of neighboursOf(cell)) if (land[n] && cellOwner[n] === -1) frontier.add(n);
-      };
-      offer(seed);
-      while (cells.length < target && frontier.size) {
-        let pool = [];
-        for (const cell of frontier) if (touches(cell, id) >= 2) pool.push(cell);
-        if (!pool.length) pool = Array.from(frontier);
-        const cell = rng.pick(pool);
-        frontier.delete(cell);
-        cellOwner[cell] = id;
-        cells.push(cell);
-        offer(cell);
+    /** Whether territory `at` would lie in one piece and within bounds, if it gave up `cell` and took `other` instead. */
+    const sound = (at, cell, other) => {
+      const box = [Infinity, -Infinity, Infinity, -Infinity];
+      const rest = [];
+      for (const own of cells[at]) {
+        if (own === cell) continue;
+        rest.push(own);
+        box[0] = Math.min(box[0], rowOf(own));
+        box[1] = Math.max(box[1], rowOf(own));
+        box[2] = Math.min(box[2], colOf(own));
+        box[3] = Math.max(box[3], colOf(own));
       }
-      id++;
-    }
-
-    // Smooth single-cell spurs over to whichever territory they mostly touch.
-    for (let pass = 0; pass < 2; pass++) {
-      const before = cellOwner.slice();
-      for (const cell of landCells) {
-        const id = before[cell];
-        let same = 0;
-        const tally = new Map();
-        for (const n of neighboursOf(cell)) {
-          if (!land[n]) continue;
-          if (before[n] === id) same++;
-          else tally.set(before[n], (tally.get(before[n]) || 0) + 1);
+      if (!rest.length) return false;
+      if (Math.max(box[1], rowOf(other)) - Math.min(box[0], rowOf(other)) >= TERRITORY_ACROSS) return false;
+      if (Math.max(box[3], colOf(other)) - Math.min(box[2], colOf(other)) >= TERRITORY_ACROSS) return false;
+      const inside = new Set(rest);
+      const seen = new Set([rest[0]]);
+      for (let q = 0, queue = [rest[0]]; q < queue.length; q++) {
+        for (const n of neighboursOf(queue[q])) if (inside.has(n) && !seen.has(n)) {
+          seen.add(n);
+          queue.push(n);
         }
-        let bestId = -1;
-        let bestCount = 0;
-        for (const [other, count] of tally) if (count > bestCount) {
-          bestId = other;
-          bestCount = count;
-        }
-        if (same <= 1 && bestCount >= 3) cellOwner[cell] = bestId;
       }
-    }
-
-    // Orphaned parts and undersized territories go to the neighbour they share
-    // the longest border with.
-    const regionsOf = () => {
-      const groups = new Map();
-      for (const cell of landCells) {
-        const owner = cellOwner[cell];
-        if (!groups.has(owner)) groups.set(owner, []);
-        groups.get(owner).push(cell);
-      }
-      return groups;
+      return seen.size === rest.length && neighboursOf(other).some((n) => inside.has(n));
     };
-    const rehome = (cells, prefer) => {
-      const self = cellOwner[cells[0]];
-      const tally = new Map();
-      for (const cell of cells) {
-        for (const n of neighboursOf(cell)) {
-          if (land[n] && cellOwner[n] !== self) {
-            const other = cellOwner[n];
-            tally.set(other, (tally.get(other) || 0) + 1);
+
+    for (let pass = 0; pass < TILE_JOGS; pass++) {
+      // Every two territories that touch, once.
+      const seen = new Set();
+      const pairs = [];
+      cells.forEach((mine, at) => {
+        for (const cell of mine) {
+          for (const n of neighboursOf(cell)) {
+            if (!land[n] || owner[n] === at) continue;
+            const key = Math.min(at, owner[n]) * cells.length + Math.max(at, owner[n]);
+            if (!seen.has(key)) {
+              seen.add(key);
+              pairs.push([at, owner[n]]);
+            }
           }
         }
-      }
-      let target = -1;
-      let best = -Infinity;
-      for (const [other, border] of tally) {
-        const score = prefer ? prefer(other, border) : border;
-        if (score > best) {
-          target = other;
-          best = score;
-        }
-      }
-      if (target < 0) return false;
-      for (const cell of cells) cellOwner[cell] = target;
-      return true;
-    };
-    for (let guard = 0; guard < 200; guard++) {
-      let changed = false;
-      for (const cells of regionsOf().values()) {
-        const inside = new Set(cells);
-        const parts = connectedParts(cells, (cell) => neighboursOf(cell).filter((n) => inside.has(n)));
-        if (parts.length > 1) {
-          for (const part of parts.slice(1)) rehome(part);
-          changed = true;
-        } else if (cells.length < fewest && rehome(cells)) {
-          changed = true;
-        }
-      }
-      if (!changed) break;
-    }
-
-    // Then the count is made exact. Where there are too many territories, the
-    // smallest joins its smallest neighbour; where there are too few, the
-    // largest with room for two is cut in two.
-    const apart = (a, b) => Math.hypot(xy[a * 2] - xy[b * 2], xy[a * 2 + 1] - xy[b * 2 + 1]);
-    const inOnePiece = (cells) => {
-      const inside = new Set(cells);
-      return connectedParts(cells, (cell) => neighboursOf(cell).filter((n) => inside.has(n))).length === 1;
-    };
-    /** `size` cells cut off a territory from `start` outwards, each the one that touches the cut most. */
-    const carve = (cells, start, size) => {
-      const inside = new Set(cells);
-      const chunk = new Set([start]);
-      const frontier = new Set();
-      const offer = (cell) => {
-        for (const n of neighboursOf(cell)) if (inside.has(n) && !chunk.has(n)) frontier.add(n);
-      };
-      offer(start);
-      while (chunk.size < size && frontier.size) {
-        let best = 0;
-        for (const cell of frontier) best = Math.max(best, neighboursOf(cell).filter((n) => chunk.has(n)).length);
-        const pool = [];
-        for (const cell of frontier) if (neighboursOf(cell).filter((n) => chunk.has(n)).length === best) pool.push(cell);
-        const cell = rng.pick(pool);
-        frontier.delete(cell);
-        chunk.add(cell);
-        offer(cell);
-      }
-      return chunk;
-    };
-    const cutInTwo = (groups) => {
-      for (const cells of groups.slice().sort((a, b) => b.length - a.length)) {
-        if (cells.length < 2 * fewest) break;
-        const size = Math.min(cells.length - fewest, Math.max(fewest, Math.floor(cells.length / 2)));
-        for (let tries = 0; tries < 12; tries++) {
-          const far = rng.pick(cells);                       // the new territory starts as far from this cell as it can
-          const start = cells.reduce((furthest, cell) => (apart(cell, far) > apart(furthest, far) ? cell : furthest));
-          const chunk = carve(cells, start, size);
-          const rest = cells.filter((cell) => !chunk.has(cell));
-          if (inOnePiece(rest)) {
-            for (const cell of chunk) cellOwner[cell] = spare;   // any unused number: all are renumbered below
-            spare++;
-            return true;
-          }
-        }
-      }
-      return false;
-    };
-    let spare = size;
-    for (let guard = 0; guard < 200; guard++) {
-      const groups = Array.from(regionsOf().values());
-      if (groups.length === wanted) break;
-      if (groups.length > wanted) {
-        const sizes = new Map(groups.map((cells) => [cellOwner[cells[0]], cells.length]));
-        const smallest = groups.reduce((least, cells) => (cells.length < least.length ? cells : least));
-        if (!rehome(smallest, (other, border) => border - sizes.get(other) * 1000)) break;
-      } else if (!cutInTwo(groups)) {
-        break;
-      }
-    }
-
-    // Number the surviving territories and work out what borders what.
-    const groups = new Map();
-    for (const cell of landCells) {
-      const id = cellOwner[cell];
-      if (!groups.has(id)) groups.set(id, []);
-      groups.get(id).push(cell);
-    }
-    const territories = Array.from(groups.values())
-      .sort((a, b) => a[0] - b[0])
-      .map((cells, id) => {
-        for (const cell of cells) cellOwner[cell] = id;
-        return { id, cells, centre: cells[0], neighbours: [] };
       });
+      for (const [p, q] of rng.shuffle(pairs)) {
+        if (rng.next() > TILE_JOG_CHANCE) continue;
+        const mine = cells[p].filter((cell) => beside(cell, q));
+        const theirs = cells[q].filter((cell) => beside(cell, p));
+        for (let tries = 0; tries < 8 && mine.length && theirs.length; tries++) {
+          const give = rng.pick(mine);
+          const get = rng.pick(theirs);
+          if (!sound(p, give, get) || !sound(q, get, give)) continue;
+          cells[p][cells[p].indexOf(give)] = get;
+          cells[q][cells[q].indexOf(get)] = give;
+          owner[give] = q;
+          owner[get] = p;
+          break;
+        }
+      }
+
+      // The coast: what sticks out goes, and sea hemmed in by the territory comes in.
+      for (const at of rng.shuffle(range(cells.length))) {
+        if (rng.next() > TILE_JOG_CHANCE) continue;
+        const mine = cells[at];
+        const out = rng.shuffle(mine.filter((cell) => landBeside(cell, -1) <= 3));
+        const inlet = new Set();
+        for (const cell of mine) for (const n of neighboursOf(cell)) if (!land[n]) inlet.add(n);
+        let done = false;
+        for (const give of out) {
+          for (const get of rng.shuffle(Array.from(inlet))) {
+            if (!sound(at, give, get) || landBeside(get, give) < 2) continue;
+            if (!neighboursOf(give).every((n) => !land[n] || landBeside(n, give) >= 3)) continue;
+            if (!spared(land, grid, give)) continue;
+            land[give] = 0;
+            owner[give] = -1;
+            land[get] = 1;
+            owner[get] = at;
+            mine[mine.indexOf(give)] = get;
+            done = true;
+            break;
+          }
+          if (done) break;
+        }
+      }
+    }
+  }
+
+  /**
+   * Builds a random island on a hex grid, cut into exactly
+   * `options.territories` territories, each of `TERRITORY_CELLS` cells lying
+   * within `TERRITORY_ACROSS` of them across and as many rows deep, its land
+   * as `options.terrain` has it on the terrain scale.
+   * The island is made of its territories from the first. A territory is a
+   * tile of sixteen hexagons in a set shape, four hexagons wide and five rows
+   * deep, and the tiles lie side by side on a lattice with no gap between
+   * them and none overlapping. Which tiles make the island is settled on a
+   * grid of tiles (by `options.cols` and `options.rows` if they are given,
+   * otherwise one large enough for so many), by the shapers that give the
+   * terrain its character, at a stroke four hexagons wide; the island is
+   * then grown or trimmed to exactly so many tiles, and its borders jogged.
+   * Where the grid of tiles is given, the island may hold fewer territories
+   * than asked, if the grid has not room for so many.
+   * Returns cell geometry plus `territories`: { id, cells, centre, neighbours }.
+   */
+  function generateMap(rng, options) {
+    const o = options || {};
+    const wanted = Math.max(1, Math.floor(o.territories) || MAP_TERRITORIES);
+    const terrain = within(o.terrain, TERRAIN_MIN, TERRAIN_MAX, TERRAIN_DEFAULT);
+    const style = terrain >= NETWORK_FROM ? NETWORKED[terrain] : LOBED[terrain];
+    // The grid of tiles: of the usual shape unless given, and large enough that
+    // the island fills it about as full as the usual one does. An island of few
+    // territories fills its grid fuller still, or it would lie in two long rows.
+    const fewer = Math.min(1, Math.max(0, (MAP_TERRITORIES - wanted) / (MAP_TERRITORIES - MAP_MIN_TERRITORIES)));
+    const room = wanted / (TILE_FILL[terrain] + (0.62 - TILE_FILL[terrain]) * fewer);
+    const tileCols = o.cols || o.rows ? Math.max(2, Math.floor(o.cols) || 2) : Math.max(3, Math.round(Math.sqrt(room * MAP_COLS / MAP_ROWS)));
+    const tileRows = o.cols || o.rows ? Math.max(2, Math.floor(o.rows) || 2) : Math.max(2, Math.round(room / tileCols));
+    const tiles = layGrid(tileCols, tileRows, wanted);
+    const taken = terrain >= NETWORK_FROM ? shapeWeb(rng, tiles, style, wanted) : shapeIsland(rng, tiles, style, wanted);
+    const beside = (cell) => tiles.neighboursOf(cell).filter((n) => taken[n]).length;
+    const held = [];
+    for (let cell = 0; cell < tiles.size; cell++) if (taken[cell]) held.push(cell);
+    // A grid too small for the shaper to make anything of: the island sets out from its middle.
+    if (!held.length) {
+      const middle = (tileRows >> 1) * tileCols + (tileCols >> 1);
+      taken[middle] = 1;
+      held.push(middle);
+    }
+
+    // Trimmed to the number wanted: a tile with as few tiles beside it as any
+    // goes, and never one that would cut the island in two.
+    while (held.length > wanted) {
+      let out = -1;
+      let least = 7;
+      for (const cell of rng.shuffle(held)) {
+        const n = beside(cell);
+        if (n < least && spared(taken, tiles, cell)) {
+          least = n;
+          out = cell;
+        }
+      }
+      if (out < 0) break;
+      taken[out] = 0;
+      held.splice(held.indexOf(out), 1);
+    }
+    // Grown to it: a tile beside the island, twice in three where the coast
+    // folds in on it, so that bays fill up before the island grows out.
+    for (let guard = 0; guard < 4 * wanted && held.length < wanted; guard++) {
+      const coast = new Set();
+      for (const cell of held) for (const n of tiles.neighboursOf(cell)) if (!taken[n]) coast.add(n);
+      if (!coast.size) break;
+      const folds = Array.from(coast).filter((cell) => beside(cell) >= 3);
+      const cell = folds.length && rng.next() < 0.65 ? rng.pick(folds) : rng.pick(Array.from(coast));
+      taken[cell] = 1;
+      held.push(cell);
+    }
+
+    // Where the tiles lie on the lattice, each by the row and column of its
+    // cells with the lattice's origin at (0, 0); then the grid of hexagons is
+    // cut to fit them, with a strip of sea two cells wide about the island, so
+    // that the coast may be jogged into the outermost of the two.
+    const placed = held.map((cell) => {
+      const across = Math.floor(cell / tileCols);
+      const r = 4 * across;                             // the tile's place on the lattice, in rows and in columns counted straight down the grid
+      const q = 4 * (cell % tileCols - (across >> 1));
+      return TILE.map(([tq, tr]) => [r + tr, q + tq + Math.floor((r + tr) / 2)]);
+    });
+    let top = Infinity;
+    let bottom = -Infinity;
+    let left = Infinity;
+    let right = -Infinity;
+    for (const tile of placed) {
+      for (const [r, c] of tile) {
+        top = Math.min(top, r);
+        bottom = Math.max(bottom, r);
+        left = Math.min(left, c);
+        right = Math.max(right, c);
+      }
+    }
+    const grid = layGrid(right - left + 5, bottom - top + 5, wanted);
+    const { size, xy, neighboursOf } = grid;
+    const land = new Uint8Array(size);
+    const owner = new Int16Array(size).fill(-1);
+    const cells = placed.map((tile, id) => tile.map(([r, c]) => {
+      const at = (r - top + 2) * grid.cols + c - left + 2;
+      land[at] = 1;
+      owner[at] = id;
+      return at;
+    }));
+    jogBorders(rng, grid, land, owner, cells);
+
+    // Numbered from the top-left corner of the island.
+    const order = cells.map((mine, at) => ({ mine, at })).sort((p, q) => Math.min(...p.mine) - Math.min(...q.mine));
+    const cellOwner = new Int16Array(size).fill(-1);
+    const territories = order.map(({ mine }, id) => {
+      for (const cell of mine) cellOwner[cell] = id;
+      return { id, cells: mine.slice().sort((p, q) => p - q), centre: 0, neighbours: [] };
+    });
     const borders = territories.map(() => new Set());
-    for (const cell of landCells) {
+    for (let cell = 0; cell < size; cell++) {
+      if (!land[cell]) continue;
       for (const n of neighboursOf(cell)) {
         if (land[n] && cellOwner[n] !== cellOwner[cell]) {
           borders[cellOwner[cell]].add(cellOwner[n]);
@@ -801,7 +833,7 @@
       territory.neighbours = Array.from(borders[territory.id]).sort((a, b) => a - b);
     }
 
-    return { cellOwner, territories };
+    return Object.assign({ land, cellOwner, territories }, grid);
   }
 
   // SUMS[n][s] = chance that n dice total exactly s.
@@ -1464,9 +1496,10 @@
   }
 
   return {
-    STACK_MIN, STACK_MAX, STACK_DEFAULT, START_MIN, START_MAX, START_DEFAULT, STOCK_MAX, MIN_PLAYERS, MAX_PLAYERS, MIN_TERRITORY,
+    STACK_MIN, STACK_MAX, STACK_DEFAULT, START_MIN, START_MAX, START_DEFAULT, STOCK_MAX, MIN_PLAYERS, MAX_PLAYERS,
     TERRAIN_MIN, TERRAIN_MAX, TERRAIN_DEFAULT, PLACEMENT_MIN, PLACEMENT_MAX, PLACEMENT_DEFAULT,
-    MAP_COLS, MAP_ROWS, MAP_TERRITORIES, MAP_MIN_TERRITORIES, MAP_MAX_TERRITORIES, SQRT3, DIRS, CORNERS, ISLAND_REACH,
-    RNG, Game, generateMap, leastCells, openingRounds, winProbability, connectedParts, splitEvenly, within,
+    MAP_COLS, MAP_ROWS, MAP_TERRITORIES, MAP_MIN_TERRITORIES, MAP_MAX_TERRITORIES, TERRITORY_CELLS, TERRITORY_ACROSS,
+    SQRT3, DIRS, CORNERS, ISLAND_REACH,
+    RNG, Game, generateMap, openingRounds, winProbability, connectedParts, splitEvenly, within,
   };
 });

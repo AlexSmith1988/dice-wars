@@ -8,8 +8,7 @@
   const SQRT3 = DW.SQRT3;
   const CORNERS = DW.CORNERS;
   const DIRS = DW.DIRS;
-  const MAP_COLS = DW.MAP_COLS;       // the grid an island is laid out on unless it is too large for it
-  const MAP_ROWS = DW.MAP_ROWS;
+  const MAP_TERRITORIES = DW.MAP_TERRITORIES;   // how many territories an island has unless another number is chosen
   const FONT = 'system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
   const COLORS = ['#8f6fd8', '#f0a23a', '#46b37b', '#e86a9c', '#4ea8e8', '#e9c845', '#e0554f', '#a4c23c'];
 
@@ -56,8 +55,9 @@
   // pack takes: `a` is a little over half the hexagon size.
   const SPAN = 1.75;
   const SPAN_A_PACK = 0.55;
-  // How far the island may be enlarged on the board: from the whole of it to six times that.
-  const ZOOM_LEAST = 1;
+  // How far the island may be enlarged on the board: to six times a fit of the whole of it. How far it may be
+  // shrunk is each island's own (`least`): to the whole of it, and on an island smaller than the board no
+  // further than keeps its territories the size they are on every island.
   const ZOOM_MOST = 6;
 // On a touch screen the island opens filling the board it is given, as far as
 // this much larger than a fit of the whole island, and no further than keeps
@@ -297,7 +297,8 @@ const FILL_MOST = 1.3;
       this.frame = [0, 0, 0, 0];   // the fitted island's extent, dice and tags included
       this.fillZoom = 1;           // how large the island would be to fill the board in one direction at least
       this.fill = false;           // to open on the island filling the board, as on a touch screen
-      this.grown = 1;              // how much larger the island is than one of the usual size: its hexagons keep their size
+      this.native = 1;             // how much larger than a fit of it the island is drawn for its hexagons to be the size they keep on every island
+      this.least = 1;              // the least zoom allowed: the whole island, a small one no smaller than at its own size
       this.dirty = false;          // the island wants repainting at the view in hand
     }
 
@@ -374,10 +375,10 @@ const FILL_MOST = 1.3;
         // A pack of four is appreciably wider than the hexagon its tower stands
         // on: territories hold several hexagons, so there is land to spare around it.
         // The least a die or its number is drawn at holds on the board as the
-        // island opens, not on the island fitted whole: one too large for the
-        // usual grid opens enlarged, and is not drawn coarser for that.
-        this.a = Math.max(3.1 / this.grown, s * SQRT3 * DIE_SPAN / PACK_WIDTH);
-        this.font = Math.max(9.5 / this.grown, Math.min(14 / this.grown, s * 0.62));
+        // island opens, not on the island fitted whole: one with more territories
+        // than usual opens enlarged, and is not drawn coarser for that.
+        this.a = Math.max(3.1 / this.native, s * SQRT3 * DIE_SPAN / PACK_WIDTH);
+        this.font = Math.max(9.5 / this.native, Math.min(14 / this.native, s * 0.62));
         // A tower reaches further below its hexagon than above it, since its
         // number tag sits in front of the dice: the island is raised by the
         // difference, so that the tags stay on the board.
@@ -391,20 +392,26 @@ const FILL_MOST = 1.3;
       const across = (wide - margin * 2) / boxW;       // the size the island would be to lie across the board
       const down = (room - margin * 2) / boxH;          // and to lie down it
       const fitted = Math.max(2, Math.min(across, down, 34));
-      // An island too large for the usual grid is not shrunk to fit: its hexagons keep the size they
-      // have where the usual island fits the board, and it reaches beyond the board, to be moved about.
-      const usual = Math.max(2, Math.min(across * map.cols / MAP_COLS, down * map.rows / MAP_ROWS, 34));
-      const tooLarge = usual > fitted;
-      this.grown = Math.max(1, usual / fitted);
+      // Every territory of every island is of the same number of cells, so an island's land takes about
+      // the room of the square root of the number of its territories. A hexagon is as large as where an
+      // island of the usual number of territories of the same kind fits the board, and keeps that size
+      // on every island: one with fewer territories lies whole on the board with sea about it, one with
+      // more reaches beyond the board, to be moved about. Neither is drawn to fit.
+      const k = Math.sqrt(MAP_TERRITORIES / Math.max(1, this.game.territories.length));
+      const usual = Math.max(2, Math.min((wide - margin * 2) / ((boxW - SQRT3) * k + SQRT3), (room - margin * 2) / ((boxH - 2 * this.span) * k + 2 * this.span), 34));
+      this.native = usual / fitted;
+      this.least = Math.min(1, this.native);
+      const tooLarge = this.native > 1;
       let s = fitted;
       // Should the island, dice and all, reach under the score in the board's
-      // corner, it comes down out of its way. Where the number tags would then
-      // leave the board, the island shrinks until there is room; should none
-      // turn up, it comes down as far as the tags allow and no further. An
-      // island too large for the usual grid has no room to make that way: it
-      // is not shrunk.
+      // corner, it comes down out of its way, as it opens rather than fitted
+      // whole. Where the number tags would then leave the board, the island
+      // shrinks until there is room; should none turn up, it comes down as far
+      // as the tags allow and no further. An island too large for the board has
+      // no room to make that way: it is not shrunk.
+      this.zoom = this.native;
       const comeDown = (by) => {
-        for (let cell = 0; cell < map.size; cell++) this.centres[cell * 2 + 1] += by;
+        for (let cell = 0; cell < map.size; cell++) this.centres[cell * 2 + 1] += by / this.zoom;
       };
       for (let attempt = 0; attempt < 12; attempt++) {
         place(s);
@@ -468,14 +475,14 @@ const FILL_MOST = 1.3;
     }
 
     /**
-     * The view the board opens on: the whole island, or on a touch screen as
-     * much of the board as it can fill; an island too large for the usual grid
-     * as large as keeps its hexagons the size they are on the usual one, which
-     * reaches beyond the board. It comes down out from under the score as far
-     * as the room below it allows, down to the board's edge.
+     * The view the board opens on: the island at the size its hexagons keep on
+     * every island, whole where that leaves it smaller than the board and
+     * reaching beyond the board where it does not; or on a touch screen in
+     * play, as much of the board as it can fill. It comes down out from under
+     * the score as far as the room below it allows, down to the board's edge.
      */
     home() {
-      this.zoom = Math.max(this.grown, this.fill ? this.fillZoom : 1);
+      this.zoom = this.fill ? Math.max(this.native, this.fillZoom) : this.native;
       this.panX = 0;
       this.panY = Math.max(0, Math.min(this.underScore(), (this.h - this.cover - 2) - this.lowestTag()));
       this.settle();
@@ -483,7 +490,7 @@ const FILL_MOST = 1.3;
 
     /** Shows the island enlarged `zoom` times and moved by (panX, panY), as far as the board allows. */
     look(zoom, panX, panY) {
-      this.zoom = Math.min(ZOOM_MOST, Math.max(ZOOM_LEAST, zoom));
+      this.zoom = Math.min(ZOOM_MOST, Math.max(this.least, zoom));
       this.panX = panX;
       this.panY = panY;
       this.settle();
@@ -491,7 +498,7 @@ const FILL_MOST = 1.3;
 
     /** Enlarges the island `factor` times more about a point of the board. Returns whether it could. */
     zoomBy(factor, px, py) {
-      const zoom = Math.min(ZOOM_MOST, Math.max(ZOOM_LEAST, this.zoom * factor));
+      const zoom = Math.min(ZOOM_MOST, Math.max(this.least, this.zoom * factor));
       if (zoom === this.zoom) return false;
       const k = zoom / this.zoom;
       this.panX = px - this.cx - (px - this.cx - this.panX) * k;
@@ -538,7 +545,7 @@ const FILL_MOST = 1.3;
 
     /** Shows the island as `pose` has it, as far as the limits on enlarging allow. */
     adopt(pose) {
-      const zoom = Math.min(ZOOM_MOST, Math.max(ZOOM_LEAST, pose.size / this.s));
+      const zoom = Math.min(ZOOM_MOST, Math.max(this.least, pose.size / this.s));
       this.look(zoom, pose.x - (this.centres[0] - this.cx) * zoom - this.cx, pose.y - (this.centres[1] - this.cy) * zoom - this.cy);
     }
 

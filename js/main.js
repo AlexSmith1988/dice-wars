@@ -445,7 +445,10 @@
     const panel = $('menu-panel');
     if (!sheet.scrollHeight && !panel.scrollHeight) return;     // not laid out, as in tests
     panel.classList.remove('is-overflowing');
-    const overflows = sheet.scrollHeight > sheet.clientHeight + 1 || panel.scrollHeight > panel.clientHeight + 1;
+    // A sheet still rising into place lies a little low (see `rise` in the style sheet), which the sheet must not count as overflow.
+    const transform = typeof getComputedStyle === 'function' ? getComputedStyle(panel).transform : 'none';
+    const rising = transform === 'none' ? 0 : new DOMMatrix(transform).m42;
+    const overflows = sheet.scrollHeight - Math.round(rising) > sheet.clientHeight + 1 || panel.scrollHeight > panel.clientHeight + 1;
     panel.classList.toggle('is-overflowing', overflows);
   }
 

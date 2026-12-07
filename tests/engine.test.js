@@ -12,24 +12,43 @@ const neighbouringCells = (map, cell) => {
   return out;
 };
 
+/** How many cells a territory lies across, and how many rows it lies down. */
+function roomOf(map, territory) {
+  let west = Infinity;
+  let east = -Infinity;
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (const cell of territory.cells) {
+    const col = cell % map.cols;
+    const row = Math.floor(cell / map.cols);
+    west = Math.min(west, col);
+    east = Math.max(east, col);
+    top = Math.min(top, row);
+    bottom = Math.max(bottom, row);
+  }
+  return [east - west + 1, bottom - top + 1];
+}
+
 /** Asserts everything that must hold for any generated map. */
 function checkMap(map) {
   const { territories } = map;
   const claimed = new Uint8Array(map.size);
-  const fewest = DW.leastCells(map.land.reduce((total, value) => total + value, 0), territories.length);
-  for (const territory of territories) {
+  territories.forEach((territory, id) => {
+    assert.equal(territory.id, id, 'territories are numbered from the first');
     const inside = new Set(territory.cells);
+    assert.equal(territory.cells.length, DW.TERRITORY_CELLS, `territory ${id} is of ${DW.TERRITORY_CELLS} cells`);
     for (const cell of territory.cells) {
       assert.ok(map.land[cell] === 1, `cell ${cell} is not land`);
       assert.ok(map.cellOwner[cell] === territory.id, `cell ${cell} is not mapped to its territory`);
       assert.ok(claimed[cell] === 0, `cell ${cell} belongs to two territories`);
       claimed[cell] = 1;
     }
-    assert.ok(territory.cells.length >= fewest, `territory is big enough: ${territory.cells.length} of ${fewest}`);
+    const room = roomOf(map, territory);
+    assert.ok(room[0] <= DW.TERRITORY_ACROSS && room[1] <= DW.TERRITORY_ACROSS, `territory ${id} lies within ${DW.TERRITORY_ACROSS} cells either way: ${room.join(' by ')}`);
     const parts = DW.connectedParts(territory.cells, (cell) => neighbouringCells(map, cell).filter((n) => inside.has(n)));
     assert.ok(parts.length === 1, 'territory is in one piece');
     assert.ok(inside.has(territory.centre), 'dice sit inside the territory');
-    assert.ok(territory.neighbours.length > 0, 'territory borders something');
+    if (territories.length > 1) assert.ok(territory.neighbours.length > 0, 'territory borders something');
     assert.deepEqual(territory.neighbours, [...new Set(territory.neighbours)].sort((a, b) => a - b), 'neighbours are sorted and unique');
     for (const other of territory.neighbours) {
       assert.ok(other !== territory.id, 'territory does not border itself');
@@ -37,12 +56,19 @@ function checkMap(map) {
       const shares = territory.cells.some((cell) => neighbouringCells(map, cell).some((n) => map.cellOwner[n] === other));
       assert.ok(shares, 'listed neighbours really share a border');
     }
-  }
+  });
+  const firsts = territories.map((territory) => Math.min(...territory.cells));
+  assert.deepEqual(firsts, firsts.slice().sort((a, b) => a - b), 'numbered from the top-left corner of the island');
   for (let cell = 0; cell < map.size; cell++) {
     assert.ok(Boolean(claimed[cell]) === Boolean(map.land[cell]), `land cell ${cell} is fully parcelled out`);
   }
-  const island = DW.connectedParts(territories.map((t) => t.id), (id) => territories[id].neighbours);
-  assert.ok(island.length === 1, 'every territory can reach every other');
+  if (territories.length > 1) {
+    const island = DW.connectedParts(territories.map((t) => t.id), (id) => territories[id].neighbours);
+    assert.ok(island.length === 1, 'every territory can reach every other');
+  }
+  // The grid hugs the island, with nothing but sea along every edge of it.
+  for (let col = 0; col < map.cols; col++) assert.ok(!map.land[col] && !map.land[map.size - map.cols + col], 'sea above and below the island');
+  for (let row = 0; row < map.rows; row++) assert.ok(!map.land[row * map.cols] && !map.land[row * map.cols + map.cols - 1], 'sea on either side of the island');
 }
 
 /** The lakes of a map, largest first: stretches of sea that the ocean round the grid cannot reach. */
@@ -116,13 +142,15 @@ test('generated maps are well-formed', () => {
   for (const map of maps(150)) checkMap(map);
 });
 
-test('maps have exactly the requested number of territories', () => {
+test('every territory is of sixteen cells within six of them across, on every terrain and whatever the number of them', () => {
   // From the smallest island that can be chosen to the largest, in steps.
-  for (let wanted = DW.MAP_MIN_TERRITORIES; wanted <= DW.MAP_MAX_TERRITORIES; wanted += 3) {
-    const sample = maps(60, { territories: wanted });
-    for (const map of sample) {
-      assert.equal(map.territories.length, wanted, `${wanted} territories asked for`);
-      checkMap(map);
+  for (const terrain of [1, 2, 3, 4, 5]) {
+    for (let wanted = DW.MAP_MIN_TERRITORIES; wanted <= DW.MAP_MAX_TERRITORIES; wanted += 3) {
+      for (const map of maps(30, { territories: wanted, terrain })) {
+        assert.equal(map.territories.length, wanted, `${wanted} territories asked for at terrain ${terrain}`);
+        checkMap(map);
+        assert.equal(map.land.reduce((total, value) => total + value, 0), DW.TERRITORY_CELLS * wanted, 'the island is made of its territories, to the cell');
+      }
     }
   }
   for (const wanted of [DW.MAP_MIN_TERRITORIES, DW.MAP_TERRITORIES, DW.MAP_MAX_TERRITORIES]) {
@@ -131,38 +159,19 @@ test('maps have exactly the requested number of territories', () => {
   assert.equal(DW.generateMap(new DW.RNG(2)).territories.length, DW.MAP_TERRITORIES, 'the usual number by default');
 });
 
-test('an island too large for the usual grid grows with the number of territories, and a territory has four times the room', () => {
-  for (const [wanted, cols, rows] of [[10, 28, 20], [50, 28, 20], [60, 37, 26], [75, 51, 37], [100, 79, 57]]) {
-    for (const terrain of [1, 3, 5]) {
-      const map = DW.generateMap(new DW.RNG(11), { territories: wanted, terrain });
-      assert.deepEqual([map.cols, map.rows], [cols, rows], `${wanted} territories, terrain ${terrain}: the grid`);
-    }
-  }
-  const own = DW.generateMap(new DW.RNG(3), { cols: 12, rows: 9, territories: 10 });
-  assert.deepEqual([own.cols, own.rows], [12, 9], 'a grid of its own is kept as it is');
-  // Up to the crowded island the territories get smaller as there are more of them; beyond it the
-  // island grows faster, so that a territory of the largest island has four times the room.
-  for (const terrain of [1, 2, 3, 4, 5]) {
-    const room = (wanted) => average(maps(20, { territories: wanted, terrain }).flatMap((map) => map.territories.map((territory) => territory.cells.length)));
-    assert.ok(room(100) > room(50) * 3, `terrain ${terrain}: ${room(100).toFixed(1)} cells a territory against ${room(50).toFixed(1)}`);
-  }
-});
-
-test('the more territories an island is cut into, the smaller they are, until the island itself grows', () => {
-  const sizes = (wanted) => {
-    const cells = maps(40, { territories: wanted }).flatMap((map) => map.territories.map((territory) => territory.cells.length));
-    return { mean: average(cells), largest: Math.max(...cells), smallest: Math.min(...cells) };
+test('an island grows with the number of its territories, and a territory takes the same room on every island', () => {
+  const sizes = (terrain, wanted) => {
+    const sample = maps(40, { territories: wanted, terrain });
+    const rooms = sample.flatMap((map) => map.territories.map((territory) => Math.max(...roomOf(map, territory))));
+    return { room: average(rooms), grid: average(sample.map((map) => map.cols * map.rows)) };
   };
-  const few = sizes(DW.MAP_MIN_TERRITORIES);
-  const usual = sizes(DW.MAP_TERRITORIES);
-  const crowded = sizes(50);
-  const many = sizes(DW.MAP_MAX_TERRITORIES);
-  assert.ok(few.mean > usual.mean * 1.5 && usual.mean > crowded.mean * 1.3, `mean cells ${few.mean}, ${usual.mean}, ${crowded.mean}`);
-  // Past fifty the island grows faster than the count, so that a territory of the largest island has
-  // four times the room: enough for a full tower of dice and its number to stand on their own ground.
-  assert.ok(many.mean > crowded.mean * 3, `mean cells ${crowded.mean} on the crowded island, ${many.mean} on the largest`);
-  assert.ok(many.smallest >= 3 && many.largest <= many.mean * 2.5, `from ${many.smallest} to ${many.largest} cells`);
-  assert.ok(few.largest <= few.mean * 2.5, `the largest of a few is ${few.largest} cells`);
+  for (const terrain of [1, 3, 5]) {
+    const few = sizes(terrain, DW.MAP_MIN_TERRITORIES);
+    const usual = sizes(terrain, DW.MAP_TERRITORIES);
+    const many = sizes(terrain, DW.MAP_MAX_TERRITORIES);
+    assert.ok(usual.grid > few.grid * 1.8 && many.grid > usual.grid * 3, `terrain ${terrain}: the island grows with the number of territories, ${few.grid.toFixed(0)}, ${usual.grid.toFixed(0)} and ${many.grid.toFixed(0)} cells of grid`);
+    assert.ok(Math.abs(few.room - usual.room) < 0.1 && Math.abs(many.room - usual.room) < 0.1, `terrain ${terrain}: a territory is as wide on a small island as on a large one, ${few.room.toFixed(2)}, ${usual.room.toFixed(2)} and ${many.room.toFixed(2)} cells`);
+  }
 });
 
 test('a seed reproduces the same map', () => {
@@ -173,70 +182,63 @@ test('a seed reproduces the same map', () => {
   assert.notDeepEqual(Array.from(first.cellOwner), Array.from(DW.generateMap(new DW.RNG(43)).cellOwner));
 });
 
-test('maps generate on other grid sizes', () => {
-  checkMap(DW.generateMap(new DW.RNG(3), { cols: 12, rows: 9, territories: 10 }));
-  checkMap(DW.generateMap(new DW.RNG(4), { cols: 40, rows: 14, territories: 40 }));
-  for (const seed of [5, 6, 7, 8]) checkMap(DW.generateMap(new DW.RNG(seed), { cols: 12, rows: 9, territories: 10 }));
-  for (const seed of [9, 10, 11, 12]) checkMap(DW.generateMap(new DW.RNG(seed), { cols: 40, rows: 14, territories: 40 }));
+test('maps generate on a grid of tiles of its own', () => {
+  for (const seed of [3, 5, 6, 7, 8]) checkMap(DW.generateMap(new DW.RNG(seed), { cols: 5, rows: 4, territories: 10 }));
+  for (const seed of [4, 9, 10, 11, 12]) checkMap(DW.generateMap(new DW.RNG(seed), { cols: 9, rows: 7, territories: 27 }));
+  assert.equal(DW.generateMap(new DW.RNG(3), { cols: 9, rows: 7, territories: 27 }).territories.length, 27, 'with room for as many as asked for');
+  // A grid with not the room for so many holds as many as it can, every one whole.
+  for (const terrain of [1, 3, 5]) {
+    for (const seed of [5, 6, 7]) {
+      const map = DW.generateMap(new DW.RNG(seed), { cols: 2, rows: 2, territories: 20, terrain });
+      assert.ok(map.territories.length >= 1 && map.territories.length <= 4, `${map.territories.length} territories on a grid of four tiles`);
+      checkMap(map);
+    }
+  }
 });
 
-test('islands take many shapes: lakes, arms, narrow necks', () => {
+test('islands take many shapes: lakes, bays and peninsulas', () => {
   const sample = maps(300);
   const waters = sample.map((map) => lakes(map));
   const share = (test) => waters.filter(test).length / sample.length;
-  assert.ok(share((own) => own.length > 0) > 0.55, 'most islands have a lake');
-  assert.ok(share((own) => own.length === 0) > 0.1, 'but plenty have none');
-  assert.ok(share((own) => own[0] >= 12) > 0.3, 'and many a sizeable one');
-  assert.ok(average(sample.map((map) => thinCells(map, 1))) > 0.2, 'narrow necks and spits, thin enough to end in a single cell');
-  assert.ok(average(sample.map((map) => thinCells(map, 2))) > 2.5, 'and a fair share of thin coast');
+  assert.ok(share((own) => own.length > 0) > 0.25, 'many an island has a lake');
+  assert.ok(share((own) => own.length === 0) > 0.25, 'and many have none');
+  assert.ok(share((own) => own[0] >= 2 * DW.TERRITORY_CELLS) > 0.02, 'and some a lake two territories could float on');
+  assert.equal(new Set(sample.map((map) => Array.from(map.cellOwner).join(','))).size, sample.length, 'no two islands are the same');
+  // Nothing sticks out by one edge: every cell of land has at least two cells of land beside it.
+  for (const map of sample) assert.equal(thinCells(map, 1), 0, 'no land a single cell wide');
 });
 
-test('whatever its shape, an island is much the same size and takes the same room', () => {
-  const sample = maps(300);
-  const areas = sample.map((map) => map.land.reduce((total, value) => total + value, 0));
-  assert.ok(average(areas) > 250 && average(areas) < 310, `mean area ${average(areas)}`);
-  assert.ok(Math.min(...areas) >= 230, `smallest ${Math.min(...areas)}`);
-  assert.ok(Math.max(...areas) <= 350, `largest ${Math.max(...areas)}`);
-  // Every island fits inside an ellipse this much smaller than the grid, counted from its centre.
-  const across = DW.ISLAND_REACH.x * DW.SQRT3 * (DW.MAP_COLS - 0.5);
-  const tall = DW.ISLAND_REACH.y * 1.5 * (DW.MAP_ROWS - 1);
-  for (const map of sample) {
-    const xs = [];
-    const ys = [];
-    for (let cell = 0; cell < map.size; cell++) if (map.land[cell]) {
-      xs.push(map.xy[cell * 2]);
-      ys.push(map.xy[cell * 2 + 1]);
+test('whatever its shape, an island of a size takes about the same room', () => {
+  const widths = [];
+  const heights = [];
+  for (const map of maps(300)) {
+    let east = 0;
+    let south = 0;
+    for (let cell = 0; cell < map.size; cell++) {
+      if (!map.land[cell]) continue;
+      east = Math.max(east, cell % map.cols);
+      south = Math.max(south, Math.floor(cell / map.cols));
     }
-    assert.ok(Math.max(...xs) - Math.min(...xs) <= across + 0.01, `an island ${Math.max(...xs) - Math.min(...xs)} units across`);
-    assert.ok(Math.max(...ys) - Math.min(...ys) <= tall + 0.01, `an island ${Math.max(...ys) - Math.min(...ys)} units tall`);
+    widths.push(east + 1);
+    heights.push(south + 1);
   }
+  assert.ok(Math.min(...widths) > average(widths) * 0.8 && Math.max(...widths) < average(widths) * 1.2, `an island is ${Math.min(...widths)} to ${Math.max(...widths)} cells across, ${average(widths).toFixed(1)} on average`);
+  assert.ok(Math.min(...heights) > average(heights) * 0.75 && Math.max(...heights) < average(heights) * 1.2, `and ${Math.min(...heights)} to ${Math.max(...heights)} rows down, ${average(heights).toFixed(1)} on average`);
 });
 
 // ---- terrain ----
 
-/** What an island is made of: its area; the share of it on the coast, with water for a neighbour; the share of it one or two cells thin; and how deep it reaches. */
+/** What an island is made of: its area; the share of it on the coast, with water for a neighbour; the share of it one or two cells thin; and how many territories a territory borders. */
 function shape(map) {
-  const depth = new Int16Array(map.size).fill(-1);
-  const queue = [];
   let land = 0, coast = 0, thin = 0;
   for (let cell = 0; cell < map.size; cell++) {
-    if (!map.land[cell]) {
-      depth[cell] = 0;
-      queue.push(cell);
-      continue;
-    }
+    if (!map.land[cell]) continue;
     land++;
     const around = neighbouringCells(map, cell).filter((n) => map.land[n]).length;
     if (around < 6) coast++;
     if (around <= 2) thin++;
   }
-  for (let q = 0; q < queue.length; q++) {
-    for (const n of neighbouringCells(map, queue[q])) if (depth[n] < 0) {
-      depth[n] = depth[queue[q]] + 1;
-      queue.push(n);
-    }
-  }
-  return { land, coast: coast / land, thin: thin / land, deep: Math.max(...depth) };
+  return { land, coast: coast / land, thin: thin / land, borders: average(map.territories.map((territory) => territory.neighbours.length)) };
 }
 
 test('terrain runs on a scale from 1 to 5, and is 3 unless chosen', () => {
@@ -262,7 +264,7 @@ test('an island of any terrain is well-formed, whatever its size', () => {
         checkMap(map);
       }
     }
-    for (const grid of [{ cols: 12, rows: 9, territories: 10 }, { cols: 40, rows: 14, territories: 40 }]) {
+    for (const grid of [{ cols: 5, rows: 4, territories: 10 }, { cols: 9, rows: 7, territories: 27 }]) {
       for (const seed of [5, 6, 7, 8]) {
         const map = DW.generateMap(new DW.RNG(seed), Object.assign({ terrain }, grid));
         assert.equal(map.territories.length, grid.territories);
@@ -278,29 +280,25 @@ test('the land is more broken up at every step up the terrain scale', () => {
   const made = islands.map((level) => level.map(shape));
   const mean = (read) => made.map((level) => average(level.map(read)));
   const lakesOf = islands.map((level) => level.map((map) => lakes(map).length));
-  const [blob, , , ragged, maze] = made;
-  // One solid mass at 1: never a lake, little over a fifth of the land on the coast, and land a good way in from the shore.
+  const withLake = lakesOf.map((level) => level.filter((count) => count > 0).length / level.length);
+  const [blob, , , , maze] = made;
+  // One solid mass at 1: never a lake, and little of the land by the water.
   assert.ok(lakesOf[0].every((count) => count === 0), 'no enclosed water at 1');
-  assert.ok(average(blob.map((s) => s.coast)) < 0.24, 'a plain coast at 1');
-  assert.ok(Math.max(...blob.map((s) => s.coast)) < 0.27, 'on every island');
-  assert.ok(average(blob.map((s) => s.deep)) > 7, 'and land a good way in from the shore');
-  // A network of narrow corridors at 5: most of the land is coast, much of it a cell or two wide, lagoons on every island, and nowhere far from water.
-  assert.ok(average(maze.map((s) => s.coast)) > 0.75, 'mostly coast at 5');
-  assert.ok(average(maze.map((s) => s.thin)) > 0.07, 'narrow corridors at 5');
-  assert.ok(average(maze.map((s) => s.thin)) > 20 * average(blob.map((s) => s.thin)), 'where at 1 there is next to none');
-  assert.ok(Math.min(...lakesOf[4]) >= 3, 'lagoons on every island at 5');
-  assert.ok(average(maze.map((s) => s.deep)) < 3.5, 'and nowhere far from water');
-  assert.ok(average(ragged.map((s) => s.coast)) > 0.4 && average(lakesOf[3]) > 2, 'a ragged coast with lagoons at 4');
-  // Every step takes it further: more coast, less land, less depth.
+  assert.ok(average(blob.map((s) => s.coast)) < 0.25, 'a plain coast at 1');
+  assert.ok(Math.max(...blob.map((s) => s.coast)) < 0.28, 'on every island');
+  // Every step takes more of the land to the water, and leaves a territory with fewer neighbours.
   const coasts = mean((s) => s.coast);
-  const areas = mean((s) => s.land);
-  const depths = mean((s) => s.deep);
+  const borders = mean((s) => s.borders);
   for (let level = 1; level < levels.length; level++) {
-    assert.ok(coasts[level] > coasts[level - 1] + 0.02, `coast: ${coasts.map((c) => c.toFixed(2)).join(' < ')}`);
-    assert.ok(areas[level] < areas[level - 1], `land: ${areas.map((a) => a.toFixed(0)).join(' > ')}`);
-    assert.ok(depths[level] < depths[level - 1], `depth: ${depths.map((d) => d.toFixed(1)).join(' > ')}`);
+    assert.ok(coasts[level] > coasts[level - 1] + 0.008, `coast: ${coasts.map((c) => c.toFixed(3)).join(' < ')}`);
+    assert.ok(borders[level] < borders[level - 1] - 0.05, `neighbours a territory has: ${borders.map((c) => c.toFixed(2)).join(' > ')}`);
   }
+  assert.ok(withLake[2] > 0.25 && withLake[4] > 0.25, `islands with a lake on the plainer levels and in a maze: ${withLake.map((share) => share.toFixed(2)).join(', ')}`);
+  // A network of narrow corridors at 5: a territory has three neighbours or so, and water on most islands.
+  assert.ok(average(maze.map((s) => s.coast)) > 0.3, 'mostly coast at 5');
+  assert.ok(average(maze.map((s) => s.borders)) < 4, 'narrow corridors at 5');
 });
+
 
 test('win probabilities match brute force', () => {
   // exact totals for n dice, by enumeration
@@ -413,11 +411,11 @@ test('at placement 1 every player starts in one connected piece', () => {
 
 test('at placement 2 every player starts in pieces apart, and at 3 no two of their territories touch', () => {
   // Two or three territories to a piece: on a usual island seven players get two pieces each, four players three, all apart.
-  // With three players a pair of pieces now and then has to touch, with two a share being half the map more often, least
-  // of all on a maze of corridors.
+  // With three players a pair of pieces now and then has to touch, or two pieces have to make do, with two a share being
+  // half the map more often, least of all on a maze of corridors.
   for (const terrain of [1, 3, 5]) {
     for (const map of maps(6, { terrain })) {
-      for (const [players, pieces, least] of terrain === 5 ? [[7, 2, 2], [4, 3, 3], [3, 4, 3], [2, 6, 2]] : [[7, 2, 2], [4, 3, 3], [3, 4, 3]]) {
+      for (const [players, pieces, least] of terrain === 5 ? [[7, 2, 2], [4, 3, 3], [3, 4, 2], [2, 6, 2]] : [[7, 2, 2], [4, 3, 3], [3, 4, 2]]) {
         const game = new DW.Game(map, { players, placement: 2, rng: new DW.RNG(players + terrain) });
         for (const { count, pieces: lie } of holdings(game)) {
           assert.ok(least <= lie && lie <= pieces, `${players} players at terrain ${terrain}: ${count} territories in ${lie} pieces`);

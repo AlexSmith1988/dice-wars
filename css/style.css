@@ -411,7 +411,7 @@ body {
     -webkit-backdrop-filter: none;
   }
 
-  /* Set close together, so that the whole start screen fits a column of the usual height. */
+  /* Set close together, so that the whole start screen fits a column of the usual height, with every slider on a row of its own. */
   .overlay.overlay--menu .panel {
     width: 100%;
     min-height: 100%;
@@ -425,8 +425,7 @@ body {
 
   .overlay.overlay--menu .panel .panel__title { margin-bottom: 10px; font-size: 20px; }   /* the title fits the column on one line */
   .overlay.overlay--menu .panel .panel__lead { display: none; }            /* the top bar has the tagline on the start screen */
-  .overlay.overlay--menu .panel .field,
-  .overlay.overlay--menu .panel .fields--pair { margin-bottom: 10px; }
+  .overlay.overlay--menu .panel .field { margin-bottom: 6px; }
   .overlay.overlay--menu .panel .rules { margin-top: 10px; }
   .overlay.overlay--menu .panel .panel__actions { background: var(--bg); }
 
@@ -662,8 +661,7 @@ body {
   .overlay--menu .panel { padding: 14px; }
   .overlay--menu .panel__title { margin-bottom: 6px; font-size: 20px; }
   .overlay--menu .panel__lead { display: none; }
-  .overlay--menu .field,
-  .overlay--menu .fields--pair { margin-bottom: 10px; }
+  .overlay--menu .field { margin-bottom: 10px; }
   .overlay--menu .field__label { margin-bottom: 4px; font-size: 12px; }
   .overlay--menu .btn--big { min-height: 40px; padding: 8px 10px; font-size: 15px; }
   .overlay--menu .panel__actions .btn--big { flex: 1 1 auto; }
@@ -681,9 +679,7 @@ body {
   .overlay--menu .rules { margin-top: 12px; padding-top: 10px; font-size: 14px; }
 }
 
-/* Two short sliders go side by side, their tracks level whatever their labels take. */
-.fields--pair { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; align-items: end; margin-bottom: 14px; }
-.fields--pair .field { margin-bottom: 0; }
+/* Every slider that is not one of a pair of scales lies the whole width of the sheet. */
 
 /* The smallest phones, held upright: everything is set close, the two scales
    of five go side by side, and the names under the tracks give way to the one
@@ -692,7 +688,6 @@ body {
   .overlay--menu .panel { padding: 10px; }
   .overlay--menu .panel__title { margin-bottom: 2px; }
   .overlay--menu .panel > .field,
-  .overlay--menu .fields--pair,
   .overlay--menu .fields--scales { margin-bottom: 6px; }
   .overlay--menu .fields--scales { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; align-items: end; }
   .overlay--menu .scale { display: none; }
@@ -731,20 +726,29 @@ body {
     column-gap: 14px;
     width: min(380px, 60vw);
     max-height: 100%;
-    padding: 10px 14px;
+    padding: 8px 14px;
     border: 0;
     border-left: 1px solid var(--line);
     border-radius: 0;
     box-shadow: none;
   }
 
-  .overlay--menu .panel__title { grid-column: 1 / -1; margin-bottom: 4px; font-size: 18px; }
-  .overlay--menu .field { margin-bottom: 6px; }
-  .overlay--menu .field__label { margin-bottom: 2px; font-size: 13px; }
-  .overlay--menu .fields--pair,
-  .overlay--menu .fields--scales { display: contents; }      /* every slider is a cell of its own */
-  .overlay--menu .field--players { grid-column: 1 / -1; }
-  .overlay--menu .panel__actions { grid-column: 1 / -1; }
+  /* The language stands beside the title, its buttons named as they are: with
+     the island size on a row of its own, that keeps the sheet within the height
+     of a phone. Everything is set close for the same reason, the pause menu's
+     three buttons in Russian above all. */
+  .overlay--menu .panel__title { grid-column: 1; margin-bottom: 2px; font-size: 18px; }
+  .overlay--menu .field--language { grid-column: 2; grid-row: 1; align-self: center; justify-self: end; }
+  .overlay--menu .field--language .field__label { display: none; }   /* still the buttons' name for reading aloud */
+  .overlay--menu .field { margin-bottom: 2px; }
+  .overlay--menu .field__label { margin-bottom: 1px; font-size: 13px; }
+  .overlay--menu .range { height: 26px; }
+  .overlay--menu .seg .btn { padding: 7px 4px; }
+  .overlay--menu .btn--big { min-height: 38px; }
+  .overlay--menu .fields--scales { display: contents; }      /* every scale is a cell of its own */
+  .overlay--menu .field--players,
+  .overlay--menu .field--size { grid-column: 1 / -1; }      /* the players and the island size take the sheet's whole width */
+  .overlay--menu .panel__actions { grid-column: 1 / -1; padding-bottom: 4px; }
   .overlay--menu .scale,
   .overlay--menu .rules { display: none; }
 }
