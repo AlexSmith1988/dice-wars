@@ -90,13 +90,13 @@ function thinCells(map, most) {
 const maps = (count, options) => Array.from({ length: count }, (_, seed) => DW.generateMap(new DW.RNG(seed + 1), options));
 const average = (numbers) => numbers.reduce((a, b) => a + b, 0) / numbers.length;
 
-/** Five territories in a row, 0-1-2-3-4, for hand-built positions. */
-function lineGame(players = 2) {
+/** Five territories in a row, 0-1-2-3-4, for hand-built positions, on a game dealt with whatever `options` are given. */
+function lineGame(options = {}) {
   const territories = [0, 1, 2, 3, 4].map((id) => ({
     id, cells: [id], centre: id,
     neighbours: [id - 1, id + 1].filter((n) => n >= 0 && n < 5),
   }));
-  return new DW.Game({ territories }, { players, rng: new DW.RNG(11), human: 0 });
+  return new DW.Game({ territories }, Object.assign({ players: 2, rng: new DW.RNG(11), human: 0 }, options));
 }
 
 /** Overwrites the position: `owner[t]` holds territory t with `dice[t]` dice. */
@@ -194,15 +194,15 @@ test('whatever its shape, an island is much the same size and takes the same roo
 test('win probabilities match brute force', () => {
   // exact totals for n dice, by enumeration
   const totals = [[1]];
-  for (let n = 1; n <= DW.MAX_DICE; n++) {
+  for (let n = 1; n <= DW.STACK_MAX; n++) {
     const next = new Array(6 * n + 1).fill(0);
     for (let s = 0; s < totals[n - 1].length; s++) {
       for (let face = 1; face <= 6; face++) next[s + face] += totals[n - 1][s] / 6;
     }
     totals.push(next);
   }
-  for (let attack = 1; attack <= DW.MAX_DICE; attack++) {
-    for (let defend = 1; defend <= DW.MAX_DICE; defend++) {
+  for (let attack = 1; attack <= DW.STACK_MAX; attack++) {
+    for (let defend = 1; defend <= DW.STACK_MAX; defend++) {
       let expected = 0;
       for (let a = attack; a <= 6 * attack; a++) {
         for (let d = defend; d <= Math.min(a - 1, 6 * defend); d++) expected += totals[attack][a] * totals[defend][d];
@@ -212,6 +212,17 @@ test('win probabilities match brute force', () => {
   }
   assert.ok(Math.abs(DW.winProbability(1, 1) - 15 / 36) < 1e-12, 'an even fight of one die each wins 15 times in 36');
   assert.ok(DW.winProbability(8, 1) > 0.999, 'eight dice barely ever lose to one');
+});
+
+test('the odds are worked out for the tallest stacks a game may allow', () => {
+  const win = DW.winProbability;
+  for (const tall of [DW.STACK_DEFAULT, 12, DW.STACK_MAX]) {
+    // A stack one die taller is a two-to-one-on fight, level stacks lean to the defender, and a tall stack beats one die outright.
+    assert.ok(win(tall, tall - 1) > 0.58 && win(tall, tall - 1) < 0.72, `${tall} against ${tall - 1}: ${win(tall, tall - 1)}`);
+    assert.ok(win(tall, tall) < 0.5 && win(tall - 1, tall) < win(tall, tall), 'ties go to the defender');
+    assert.ok(win(tall, 1) > 0.9999, `${tall} against 1: ${win(tall, 1)}`);
+    assert.ok(win(1, tall) < 0.0001, `1 against ${tall}: ${win(1, tall)}`);
+  }
 });
 
 test('a new game deals territories and dice fairly', () => {
@@ -227,12 +238,92 @@ test('a new game deals territories and dice fairly', () => {
       }
       for (let t = 0; t < game.territories.length; t++) {
         assert.ok(game.owner[t] >= 0 && game.owner[t] < players);
-        assert.ok(game.dice[t] >= 1 && game.dice[t] <= DW.MAX_DICE);
+        assert.ok(game.dice[t] >= 1 && game.dice[t] <= game.maxDice);
       }
       assert.deepEqual(game.order.slice().sort(), game.players.map((p) => p.id), 'turn order is a permutation');
       assert.equal(game.players[0].isHuman, true);
     }
   }
+});
+
+test('the stack limit is the game\'s to choose, from 2 to 16, and 8 unless chosen', () => {
+  const map = maps(1)[0];
+  const limitOf = (options) => new DW.Game(map, Object.assign({ rng: new DW.RNG(1) }, options)).maxDice;
+  assert.equal(limitOf({}), DW.STACK_DEFAULT);
+  assert.equal(DW.STACK_DEFAULT, 8);
+  assert.equal(limitOf({ maxDice: 2 }), DW.STACK_MIN);
+  assert.equal(limitOf({ maxDice: 16 }), DW.STACK_MAX);
+  assert.equal(limitOf({ maxDice: 1 }), DW.STACK_MIN, 'no lower');
+  assert.equal(limitOf({ maxDice: 99 }), DW.STACK_MAX, 'no higher');
+  assert.equal(limitOf({ maxDice: 12.9 }), 12, 'whole numbers only');
+  assert.equal(limitOf({ maxDice: 'a dozen' }), DW.STACK_DEFAULT, 'nonsense counts as no choice');
+});
+
+test('reinforcements respect whichever stack limit the game has', () => {
+  for (const maxDice of [DW.STACK_MIN, 5, 8, 12, DW.STACK_MAX]) {
+    const game = lineGame({ maxDice });
+    const full = game.maxDice;
+    arrange(game, [0, 0, 0, 0, 1], [full, full - 1, 1, 1]);
+    playAs(game, 0);
+    game.players[0].stock = 62;
+    assert.deepEqual(game.startSupply(), { player: 0, gain: 2, stock: 64 }, 'the bank stops at 64');
+
+    const room = 1 + 2 * (full - 1);                       // a die short of full, and two single dice
+    let placed = 0;
+    for (let at = game.placeDie(); at >= 0; at = game.placeDie()) {
+      assert.notEqual(at, 0, 'a full territory gets nothing');
+      assert.ok(game.dice[at] <= full, 'dice never exceed the limit');
+      placed += 1;
+    }
+    assert.equal(placed, room, 'only the room that exists gets filled');
+    assert.equal(game.players[0].stock, 64 - room);
+    assert.equal(game.players[0].dice, 2 * full + 1 + room, 'the player\'s total follows');
+  }
+});
+
+test('the starting dice run from a die each to full stacks, on a scale of five', () => {
+  const map = maps(1)[0];
+  /** What a game starts with, for a level of the scale and a stack limit: the dice on each territory, and how many rounds dealt them. */
+  const opening = (start, maxDice) => {
+    const game = new DW.Game(map, { players: 5, rng: new DW.RNG(7), start, maxDice });
+    return { game, dice: Array.from(game.dice), rounds: DW.openingRounds(start, maxDice) };
+  };
+  // Each round deals a player one die per territory, set down at random among
+  // them: the player's total is exact, where the dice land is luck. The fourth
+  // level deals as many rounds as fill the stacks to about half.
+  assert.deepEqual([1, 2, 3, 4].map((level) => DW.openingRounds(level, 8)), [0, 1, 2, 3]);
+  assert.deepEqual([1, 2, 3, 4].map((level) => DW.openingRounds(level, 16)), [0, 1, 2, 7]);
+  for (const [level, name] of [[1, 'minimal'], [2, 'small'], [3, 'medium'], [4, 'many']]) {
+    for (const maxDice of [8, 16]) {
+      const { game, dice } = opening(level, maxDice);
+      const share = level === 4 ? maxDice / 2 : level;
+      assert.ok(dice.every((n) => n >= 1 && n <= maxDice), `${name}: within the limit`);
+      if (level > 1) assert.ok(Math.max(...dice) > share, `${name}: where several dice landed, a stack stands taller than the average`);
+      for (const player of game.players) assert.equal(player.dice, share * player.territories, `${name}: ${share} dice a territory on average, limit ${maxDice}`);
+    }
+  }
+  assert.ok(opening(1, 8).dice.every((n) => n === 1), 'minimal: a die on each, and no more');
+  // Full stacks from the first moment, whatever the limit; nothing more can land on them.
+  for (const maxDice of [DW.STACK_MIN, 8, 12, DW.STACK_MAX]) {
+    const { game, dice, rounds } = opening(DW.START_MAX, maxDice);
+    assert.equal(rounds, 0);
+    assert.ok(dice.every((n) => n === maxDice), `full stacks of ${maxDice}`);
+    assert.equal(game.players[0].dice, maxDice * game.players[0].territories);
+    game.players[game.current].stock = 64;
+    assert.equal(game.placeDie(), -1, 'a full territory has no room');
+  }
+  // A low limit cuts the dealing short: the stack is never overstepped on the way up.
+  for (const maxDice of [DW.STACK_MIN, 3, 4]) {
+    for (let level = DW.START_MIN; level <= DW.START_MAX; level++) {
+      assert.ok(opening(level, maxDice).dice.every((n) => n >= 1 && n <= maxDice), `limit ${maxDice}, level ${level}`);
+    }
+  }
+  // Out of choice, the scale stays on its five points; with no choice it stands in the middle.
+  assert.deepEqual(opening(0, 8).dice, opening(DW.START_MIN, 8).dice);
+  assert.deepEqual(opening(9, 8).dice, opening(DW.START_MAX, 8).dice);
+  const usual = new DW.Game(map, { players: 5, rng: new DW.RNG(7) });
+  assert.equal(DW.START_DEFAULT, 3);
+  assert.equal(usual.players[0].dice, DW.START_DEFAULT * usual.players[0].territories, 'medium unless chosen');
 });
 
 test('attacks follow the dice: the defender wins ties', () => {
@@ -289,44 +380,6 @@ test('reinforcements come from the largest connected group', () => {
   assert.deepEqual(game.startSupply(), { player: 0, gain: 3, stock: 4 });
 });
 
-test('reinforcement dice respect the stack limit and the bank of 64', () => {
-  const full = DW.MAX_DICE;
-  const game = lineGame();
-  arrange(game, [0, 0, 0, 0, 1], [full, full - 1, 1, 1]);
-  playAs(game, 0);
-  game.players[0].stock = 62;
-  assert.deepEqual(game.startSupply(), { player: 0, gain: 2, stock: 64 }, 'the bank stops at 64');
-
-  const room = 1 + 2 * (full - 1);                         // a die short of full, and two single dice
-  let placed = 0;
-  for (let at = game.placeDie(); at >= 0; at = game.placeDie()) {
-    assert.notEqual(at, 0, 'a full territory gets nothing');
-    assert.ok(game.dice[at] <= full, 'dice never exceed the limit');
-    placed += 1;
-  }
-  assert.equal(placed, room, 'only the room that exists gets filled');
-  assert.equal(game.players[0].stock, 64 - room);
-  assert.equal(game.players[0].dice, 2 * full + 1 + room, 'the player\'s total follows');
-});
-
-test('a territory holds up to twelve dice', () => {
-  assert.equal(DW.MAX_DICE, 12);
-  const game = lineGame();
-  arrange(game, [0, 0, 1, 1, 1], [1, 1, 1, 1, 1]);
-  playAs(game, 0);
-  game.players[0].stock = 64;
-  while (game.placeDie() >= 0) { /* fill what can be filled */ }
-  assert.deepEqual([game.dice[0], game.dice[1]], [12, 12]);
-  assert.equal(game.players[0].stock, 64 - 22);
-  // The odds are worked out for stacks this tall: twelve against eleven is a
-  // two-to-one-on fight, level stacks lean to the defender, and twelve beat one outright.
-  const win = DW.winProbability;
-  assert.ok(win(12, 11) > 0.6 && win(12, 11) < 0.7, `12 against 11: ${win(12, 11)}`);
-  assert.ok(win(12, 12) < 0.5 && win(11, 12) < win(12, 12), 'ties go to the defender');
-  assert.ok(win(12, 1) > 0.9999, `12 against 1: ${win(12, 1)}`);
-  assert.ok(win(1, 12) < 0.0001, `1 against 12: ${win(1, 12)}`);
-});
-
 test('reinforcements land only on the current player\'s territories', () => {
   const game = new DW.Game(maps(1)[0], { players: 3, rng: new DW.RNG(5), human: -1 });
   playAs(game, 2);
@@ -336,7 +389,7 @@ test('reinforcements land only on the current player\'s territories', () => {
 });
 
 test('turns pass to the next player still in the game', () => {
-  const game = lineGame(3);
+  const game = lineGame({ players: 3 });
   const seen = [];
   for (let i = 0; i < 6; i++) {
     seen.push(game.current);
@@ -356,7 +409,7 @@ test('turns pass to the next player still in the game', () => {
 });
 
 test('losing the last territory knocks a player out; the survivor wins', () => {
-  const three = lineGame(3);
+  const three = lineGame({ players: 3 });
   arrange(three, [0, 0, 1, 2, 2], [3, 4, 1, 2, 2]);
   playAs(three, 0);
   const result = three.applyAttack(1, 2, [2, 2, 2, 2], [1]);
@@ -367,7 +420,7 @@ test('losing the last territory knocks a player out; the survivor wins', () => {
   three.endTurn();
   assert.equal(three.current, 2, 'the knocked-out player is skipped');
 
-  const two = lineGame(2);
+  const two = lineGame({ players: 2 });
   arrange(two, [0, 0, 1, 0, 0], [2, 4, 1, 2, 2]);
   playAs(two, 0);
   const finish = two.applyAttack(1, 2, [3, 3, 3, 3], [1]);
@@ -380,10 +433,52 @@ test('losing the last territory knocks a player out; the survivor wins', () => {
 });
 
 test('the leader is whoever holds more than the given share of all dice', () => {
-  const game = lineGame(3);
+  const game = lineGame({ players: 3 });
   arrange(game, [0, 0, 1, 2, 2], [8, 8, 2, 3, 3]);
   assert.equal(game.leader(0.4), 0);
   assert.equal(game.leader(0.7), -1, 'nobody holds that much');
   arrange(game, [0, 0, 1, 2, 2], [3, 3, 3, 3, 3]);
   assert.equal(game.leader(0.4), -1, 'exactly 40% is not more than 40%');
+});
+
+test('you overwhelm the island with a share of its territories and as much of all the dice, exactly', () => {
+  const game = lineGame({ players: 3 });
+  arrange(game, [0, 0, 0, 1, 2], [2, 2, 2, 2, 2]);           // three of five territories, six of ten dice
+  assert.equal(game.dominates(0, 3, 5), true, 'three fifths of both, exactly');
+  assert.equal(game.dominates(0, 1, 2), true, 'and so most of both');
+  assert.equal(game.dominates(0, 2, 3), false, 'but three of five territories is under two thirds');
+  assert.equal(game.dominates(1, 3, 5), false, 'whoever holds one territory of five overwhelms nothing');
+  arrange(game, [0, 0, 0, 1, 2], [4, 4, 4, 2, 1]);           // the same territories, twelve of fifteen dice
+  assert.equal(game.dominates(0, 3, 5), true);
+  assert.equal(game.dominates(0, 2, 3), false, 'however much of the dice, three of five territories is under two thirds');
+  arrange(game, [0, 0, 1, 1, 1], [8, 8, 1, 1, 1]);           // the dice, but two of five territories
+  assert.equal(game.dominates(0, 1, 2), false, 'the dice alone do not do');
+
+  // Exactly two thirds of 27 territories and of 27 dice, which is as far as the offer reaches.
+  const big = new DW.Game(maps(1, { territories: 27 })[0], { players: 2, rng: new DW.RNG(1), human: 0 });
+  big.owner.fill(1);
+  big.dice.fill(1);
+  for (let t = 0; t < 18; t++) big.owner[t] = 0;
+  big.players.forEach((p) => big.refresh(p.id));
+  assert.equal(big.dominates(0, 2, 3), true, 'eighteen of twenty-seven is two thirds, to the last die');
+  big.owner[17] = 1;
+  big.players.forEach((p) => big.refresh(p.id));
+  assert.equal(big.dominates(0, 2, 3), false, 'seventeen is one short');
+});
+
+test('a die can be asked for a territory of yours, if it has room', () => {
+  const game = lineGame({ players: 2 });
+  arrange(game, [0, 0, 0, 1, 1], [1, 1, 8, 2, 2]);
+  playAs(game, 0);
+  game.startSupply();                                   // three territories in one group: three dice banked
+  assert.equal(game.placeDie(2), -1, 'a full stack has no room, and the die stays in the bank');
+  assert.equal(game.placeDie(3), -1, "nor does an enemy's");
+  assert.equal(game.placeDie(99), -1, 'nor a territory that is not');
+  assert.equal(game.players[0].stock, 3);
+  assert.equal(game.placeDie(1), 1);
+  assert.deepEqual([game.dice[1], game.players[0].stock, game.players[0].dice], [2, 2, 11]);
+  assert.equal(game.placeDie(1), 1);
+  assert.equal(game.placeDie(1), 1, 'the whole bank may go onto the one territory');
+  assert.equal(game.placeDie(1), -1, 'nothing left in the bank');
+  assert.equal(game.placeDie(), -1, 'whoever asks');
 });

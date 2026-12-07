@@ -5,18 +5,25 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const MAX_DICE = 12;        // dice a territory can hold
-  const STOCK_MAX = 64;       // reinforcements a player can bank
+  const STACK_MIN = 2;         // the fewest dice a territory can be set to hold
+  const STACK_MAX = 16;        // and the most
+  const STACK_DEFAULT = 8;     // unless another limit is chosen
+  // How full the territories are at the start, on a scale of five: a die each,
+  // two, three, about half a stack, or full stacks.
+  const START_MIN = 1;
+  const START_MAX = 5;
+  const START_DEFAULT = 3;
+  const STOCK_MAX = 64;        // reinforcements a player can bank
   const MIN_PLAYERS = 2;
   const MAX_PLAYERS = 8;
-  const MIN_TERRITORY = 6;    // the usual fewest cells in a territory; less where the land has to go round
+  const MIN_TERRITORY = 6;     // the usual fewest cells in a territory; less where the land has to go round
   const MAP_COLS = 28;
   const MAP_ROWS = 20;
   // An island is cut into 27 territories unless another number is chosen, which
-  // may be anywhere from 15 to 40.
+  // may be anywhere from 10 to 50.
   const MAP_TERRITORIES = 27;
-  const MAP_MIN_TERRITORIES = 15;
-  const MAP_MAX_TERRITORIES = 40;
+  const MAP_MIN_TERRITORIES = 10;
+  const MAP_MAX_TERRITORIES = 50;
   const SQRT3 = Math.sqrt(3);
   const TAU = Math.PI * 2;
   const SECTOR = Math.PI / 3;               // the angle between a hexagon and each neighbour
@@ -79,6 +86,12 @@
 
   function sum(list) {
     return list.reduce((total, value) => total + value, 0);
+  }
+
+  /** `value` as a whole number from `low` up to `high`; whatever is not a number takes the fallback. */
+  function within(value, low, high, fallback) {
+    const n = typeof value === 'number' || typeof value === 'string' ? Math.floor(Number(value)) : NaN;
+    return Number.isFinite(n) ? Math.min(high, Math.max(low, n)) : fallback;
   }
 
   /** Splits `cells` into connected parts, following `edges(cell)`. Largest first. */
@@ -575,7 +588,7 @@
 
   // SUMS[n][s] = chance that n dice total exactly s.
   const SUMS = [[1]];
-  for (let n = 1; n <= MAX_DICE; n++) {
+  for (let n = 1; n <= STACK_MAX; n++) {
     const previous = SUMS[n - 1];
     const current = new Float64Array(6 * n + 1);
     for (let s = n; s <= 6 * n; s++) {
@@ -597,13 +610,26 @@
     return chance;
   }
 
+  /**
+   * Rounds of reinforcements dealt at the start, for a level of the five-point
+   * scale. Each round deals a player one die per territory they hold, set down
+   * at random among them; the fourth level deals as many rounds as fill the
+   * stacks to about half, and the fifth starts with full stacks, so needs none.
+   */
+  function openingRounds(level, maxDice) {
+    if (level >= START_MAX) return 0;
+    if (level === START_MAX - 1) return Math.max(3, Math.floor(maxDice / 2) - 1);
+    return level - 1;
+  }
+
   class Game {
     constructor(map, options) {
       const o = options || {};
-      const count = Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, o.players || 7));
+      const count = within(o.players, MIN_PLAYERS, MAX_PLAYERS, 7);
       this.map = map;
       this.territories = map.territories;
       this.rng = o.rng || new RNG();
+      this.maxDice = within(o.maxDice, STACK_MIN, STACK_MAX, STACK_DEFAULT);   // dice a territory can hold
       this.owner = new Int16Array(this.territories.length).fill(-1);
       this.dice = new Uint8Array(this.territories.length);
       this.players = range(count).map((id) => ({
@@ -620,17 +646,21 @@
       this.turnCount = 0;               // finished player turns
       this.winner = -1;
 
-      // Territories are dealt round-robin, then everyone gets two more rounds
-      // of dice so each territory starts with about three.
+      // Territories are dealt round-robin. At the top of the scale every one of
+      // them starts with a full stack; otherwise each starts with a single die
+      // and rounds of reinforcements follow, one die per territory a player
+      // holds, set down at random on a territory of theirs with room.
+      const opening = within(o.start, START_MIN, START_MAX, START_DEFAULT);
+      const rounds = openingRounds(opening, this.maxDice);
       this.rng.shuffle(range(this.territories.length)).forEach((t, i) => {
         this.owner[t] = i % count;
-        this.dice[t] = 1;
+        this.dice[t] = opening === START_MAX ? this.maxDice : 1;
       });
-      for (let round = 0; round < 2; round++) {
+      for (let round = 0; round < rounds; round++) {
         for (const player of this.players) {
           const mine = this.territoriesOf(player.id);
           for (let k = 0; k < mine.length; k++) {
-            const room = this.territoriesOf(player.id).filter((t) => this.dice[t] < MAX_DICE);
+            const room = this.territoriesOf(player.id).filter((t) => this.dice[t] < this.maxDice);
             if (!room.length) break;
             this.dice[this.rng.pick(room)] += 1;
           }
@@ -731,17 +761,24 @@
       return { player: this.current, gain: player.stock - before, stock: player.stock };
     }
 
-    /** Moves one banked die onto a random territory that still has room. */
-    placeDie() {
+    /**
+     * Moves one banked die onto a random territory that still has room, or onto
+     * territory `at` when asked for it, if it is yours and has room. Returns
+     * where it landed, or -1 if nothing was placed.
+     */
+    placeDie(at) {
       const p = this.players[this.current];
       if (p.stock <= 0) return -1;
-      const room = this.territoriesOf(this.current).filter((t) => this.dice[t] < MAX_DICE);
-      if (!room.length) return -1;
-      const t = this.rng.pick(room);
-      this.dice[t] += 1;
+      if (at == null) {
+        const room = this.territoriesOf(this.current).filter((t) => this.dice[t] < this.maxDice);
+        if (!room.length) return -1;
+        at = this.rng.pick(room);
+      }
+      if (this.owner[at] !== this.current || this.dice[at] >= this.maxDice) return -1;
+      this.dice[at] += 1;
       p.stock -= 1;
       p.dice += 1;
-      return t;
+      return at;
     }
 
     endTurn() {
@@ -765,11 +802,22 @@
       }
       return best;
     }
+
+    /**
+     * Whether the player holds at least `part` in `whole` of the territories,
+     * and as much of all the dice on the map. The shares are compared whole
+     * against whole, so that exactly two thirds of 27 is 18, not a hair less.
+     */
+    dominates(player, part, whole) {
+      const p = this.players[player];
+      const dice = sum(this.players.map((other) => other.dice));
+      return p.territories * whole >= this.territories.length * part && p.dice * whole >= dice * part;
+    }
   }
 
   return {
-    MAX_DICE, STOCK_MAX, MIN_PLAYERS, MAX_PLAYERS, MIN_TERRITORY,
+    STACK_MIN, STACK_MAX, STACK_DEFAULT, START_MIN, START_MAX, START_DEFAULT, STOCK_MAX, MIN_PLAYERS, MAX_PLAYERS, MIN_TERRITORY,
     MAP_COLS, MAP_ROWS, MAP_TERRITORIES, MAP_MIN_TERRITORIES, MAP_MAX_TERRITORIES, SQRT3, DIRS, CORNERS, ISLAND_REACH,
-    RNG, Game, generateMap, leastCells, winProbability, connectedParts,
+    RNG, Game, generateMap, leastCells, openingRounds, winProbability, connectedParts, within,
   };
 });

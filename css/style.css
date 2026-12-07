@@ -403,16 +403,17 @@ body {
     position: static;
     display: block;
     padding: 0;
-    overflow: visible;
+    overflow: auto;                /* a short window scrolls the start screen rather than cutting it off */
     background: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 
+  /* Set close together, so that the whole start screen fits a column of the usual height. */
   .overlay.overlay--menu .panel {
     width: 100%;
     min-height: 100%;
-    padding: 20px 16px;
+    padding: 16px 14px;
     border: 0;
     border-radius: 0;
     background: transparent;
@@ -421,6 +422,9 @@ body {
   }
 
   .overlay.overlay--menu .panel .panel__title { font-size: 22px; }   /* the title fits the column on one line */
+  .overlay.overlay--menu .panel .panel__lead { margin-bottom: 14px; }
+  .overlay.overlay--menu .panel .field { margin-bottom: 12px; }
+  .overlay.overlay--menu .panel .rules { margin-top: 14px; }
 
   .side.is-menu > .players,
   .side.is-menu > .throw,
@@ -436,8 +440,7 @@ body {
 /* ---- phones: two rows of controls, the menu a sheet over the lower board ---- */
 
 @media (max-width: 700px) {
-  /* Two rows: the main action with the small buttons, then the status line with
-     the speed switch. The title steps aside; the start screen has it in full. */
+  /* Three rows: the main action with the small buttons, then the status line, then the speeds. The title steps aside; the start screen has it in full. */
   .topbar { flex-wrap: wrap; gap: 6px; }
 
   .brand { display: none; }
@@ -449,7 +452,7 @@ body {
 
   .status {
     order: 5;
-    flex: 1 1 200px;
+    flex: 1 0 100%;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;          /* always two lines, so the board never jumps */
@@ -459,19 +462,40 @@ body {
     text-align: left;
   }
 
-  #speed { order: 6; }
+  #speed { order: 6; flex: 1 1 100%; }   /* a row of its own: the three speeds share it */
+  #speed .btn { flex: 1 1 0; }
 
   .btn { padding: 7px 9px; font-size: 14px; }
 }
 
-/* The smallest phones cannot fit the main action and the buttons on one row. */
-@media (max-width: 359px) {
-  #end-turn { flex: 1 0 100%; }
-  #speed { order: 2; }
-  #sound { order: 3; }
-  #lang { order: 4; }
-  #menu { order: 5; }
-  .status { order: 6; flex: 1 0 100%; }
+/* The smallest phones cannot fit the main action and all the small buttons on
+   one row: Menu drops down beside the speeds, where it fits. */
+@media (max-width: 359px) and (orientation: portrait) {
+  #end-turn { flex: 0 0 auto; }
+  #menu { order: 7; margin-left: auto; }
+  #speed { flex: 0 0 auto; }
+  #speed .btn { flex: 0 0 auto; padding: 4px 6px; font-size: 12px; }
+}
+
+/* A phone held sideways is short and wide: the top bar keeps to one row, as on
+   a desktop, with the status on a single line, so that the board keeps its height.
+   The language is chosen on the start screen and in the menu: its button would
+   leave the status no room here. */
+@media (max-width: 959px) and (max-height: 480px) and (orientation: landscape) {
+  .topbar { flex-wrap: nowrap; }
+  .status {
+    order: 0;
+    display: block;
+    flex: 1 1 auto;
+    min-height: 0;
+    white-space: nowrap;
+    text-align: center;
+    -webkit-line-clamp: unset;
+  }
+  #end-turn { flex: 0 0 auto; }
+  #lang { display: none; }
+  #speed { order: 5; flex: none; }
+  #speed .btn { flex: 0 0 auto; padding: 4px 7px; }
 }
 
 @media (hover: none) {
@@ -578,6 +602,32 @@ body {
   .overlay--menu .rules { margin-top: 10px; padding-top: 8px; font-size: 13px; }
 }
 
+/* Phones of ordinary width: a compact sheet too, set close, without the tagline. */
+@media (max-width: 959px) {
+  .overlay--menu .panel { padding: 18px 16px; }
+  .overlay--menu .panel__title { font-size: 22px; }
+  .overlay--menu .panel__lead { display: none; }
+  .overlay--menu .field { margin-bottom: 14px; }
+  .overlay--menu .field__label { margin-bottom: 4px; }
+  .overlay--menu .panel__actions .btn--big { flex: 1 1 auto; }
+  .overlay--menu .rules { margin-top: 12px; padding-top: 10px; font-size: 14px; }
+}
+
+@media (min-width: 360px) and (max-width: 959px) {
+  /* Two short sliders go side by side, their tracks level whatever their labels take. */
+  .fields--pair { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; align-items: end; margin-bottom: 14px; }
+  .fields--pair .field { margin-bottom: 0; }
+}
+
+/* A phone held sideways: the sheet is short and wide too, so its settings sit
+   in two columns and the rules give way, that Start stays on the screen. */
+@media (max-width: 959px) and (max-height: 480px) and (orientation: landscape) {
+  .overlay--menu .panel { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; padding: 12px 16px; }
+  .overlay--menu .panel__title,
+  .overlay--menu .panel__actions { grid-column: 1 / -1; }
+  .overlay--menu .rules { display: none; }
+}
+
 /* The fireworks for a win, let off around the result panel: over the dimmed and
    blurred backdrop of the result, behind the panel itself so that it stays easy
    to read, under the score, and never in the way of a click. */
@@ -629,19 +679,43 @@ body {
 .field { margin: 0 0 20px; }
 .field__label { display: block; margin-bottom: 8px; color: var(--muted); font-size: 14px; }
 
-/* A field whose value is shown beside its name, as with the island-size slider. */
+/* A field whose value is shown beside its name, as with the sliders. Where the
+   two do not fit on one line, the value drops to a line of its own, still on the right. */
 .field__label--value {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: 0 10px;
   cursor: pointer;
 }
 
-.field__value { color: var(--text); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.field__value { margin-left: auto; color: var(--text); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .seg { display: flex; gap: 6px; }
 .seg .btn { flex: 1 1 0; padding: 8px 4px; }
+
+/* Game speed, in the top bar: three buttons joined in a row, the one in force lit. */
+.seg--speed { flex: none; gap: 0; }
+.seg--speed .btn { flex: 0 0 auto; min-height: 30px; padding: 4px 9px; border-radius: 0; font-size: 13px; }
+.seg--speed .btn:first-child { border-radius: 10px 0 0 10px; }
+.seg--speed .btn:last-child { border-radius: 0 10px 10px 0; }
+.seg--speed .btn + .btn { margin-left: -1px; }
+
+/* The five points of the starting-dice scale, named under its slider; the one set is lit. */
+.scale {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  margin: -2px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.scale span { text-align: center; }
+.scale span:first-child { text-align: left; }
+.scale span:last-child { text-align: right; }
+.scale .is-on { color: var(--text); font-weight: 700; }
 
 /* A slider: a thin track filled up to the thumb in the accent colour. */
 .range {

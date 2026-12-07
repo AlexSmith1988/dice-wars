@@ -44,13 +44,16 @@
   const PACK_WIDTH = 2 * (K + 1);      // in units of `a`, the half-width of one die
   const PACK_HEIGHT = K + 2;            // from the top corner of the far die to the bottom of the near one
   const DIE_SPAN = 1.46;                // how many hexagon widths a pack of four spans on the board
-  const TOWER_PACKS = Math.ceil(DW.MAX_DICE / 4);     // packs in a full tower, each resting on the one below
-  // How far a full tower reaches above, and its number tag below, the centre of
-  // its hexagon, in units of `a`.
-  const ABOVE = TOWER_PACKS - 1 + K / 2 + 0.5 - 0.2;
+  // How far a tower reaches above, and its number tag below, the centre of its
+  // hexagon, in units of `a`. Above, that is one pack for every four dice, each
+  // resting on the one below.
+  const TOP_PACK = K / 2 + 0.5 - 0.2;
   const BELOW = K / 2 + 1.5 + 0.2;
-  // Hexagon-size units allotted beyond the land, either way, for the dice and their tags.
+  // Hexagon-size units allotted beyond the land, either way, for the dice and
+  // their tags when a full tower is three packs tall, and how much a further
+  // pack takes: `a` is a little over half the hexagon size.
   const SPAN = 1.75;
+  const SPAN_A_PACK = 0.55;
 
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
@@ -255,6 +258,9 @@
       this.font = 11;              // size of the number tags
       this.keepClear = null;       // a patch of the board the island stays out of: where the score is
       this.paintOrder = [];
+      this.packs = 3;              // packs in the game's tallest possible tower
+      this.above = 2 + TOP_PACK;   // how far it reaches above its hexagon's centre, in units of `a`
+      this.span = SPAN;            // and the room kept beyond the land for it and its tags
     }
 
     setGame(game) {
@@ -262,6 +268,10 @@
       this.stacks.length = 0;     // cached hit boxes belonged to the old map
       this.landCells = [];
       for (let cell = 0; cell < game.map.size; cell++) if (game.map.land[cell]) this.landCells.push(cell);
+      // A full tower has a pack for every four dice the game lets a territory hold.
+      this.packs = Math.ceil(game.maxDice / 4);
+      this.above = this.packs - 1 + TOP_PACK;
+      this.span = SPAN + (this.packs - 3) * SPAN_A_PACK;
       // Towers further down the board are drawn later, so they overlap the ones behind them.
       const cellOf = (territory) => territory.centre;
       this.paintOrder = game.territories.slice().sort((p, q) => cellOf(p) - cellOf(q));
@@ -310,7 +320,7 @@
       }
       const margin = Math.max(10, Math.min(this.w, this.h) * 0.04);
       const boxW = maxX - minX + SQRT3;                 // hexagon-size units
-      const boxH = maxY - minY + 2 * SPAN;              // and room around the land for the dice and their number tags
+      const boxH = maxY - minY + 2 * this.span;       // and room around the land for the dice and their number tags
       const room = Math.max(80, this.h - this.cover);   // the part of the board not hidden behind a menu
       this.centres = new Float64Array(map.size * 2);
       const place = (s) => {
@@ -322,7 +332,8 @@
         // A tower reaches further below its hexagon than above it, since its
         // number tag sits in front of the dice: the island is raised by the
         // difference, so that the tags stay on the board.
-        const sag = Math.max(0, (BELOW * this.a + 2 + this.tagHeight() + 3) - SPAN * s);
+        const span = this.span;
+        const sag = Math.max(0, (BELOW * this.a + 2 + this.tagHeight() + 3) - span * s);
         for (let cell = 0; cell < map.size; cell++) {
           this.centres[cell * 2] = this.w / 2 - s * (minX + maxX) / 2 + s * map.xy[cell * 2];
           this.centres[cell * 2 + 1] = (room - sag) / 2 - s * (minY + maxY) / 2 + s * map.xy[cell * 2 + 1];
@@ -392,7 +403,7 @@
         const x = this.centres[cell * 2];
         const y = this.centres[cell * 2 + 1];
         if (x + SQRT3 / 2 * s <= box.left || x - SQRT3 / 2 * s >= box.right || y + s <= box.top) continue;
-        const top = y - s - (centres.has(cell) ? ABOVE * a : 0);
+        const top = y - s - (centres.has(cell) ? this.above * a : 0);
         push = Math.max(push, box.bottom + 4 - top);
       }
       return push;

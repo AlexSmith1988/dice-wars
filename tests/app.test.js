@@ -104,12 +104,23 @@ function boot(options = {}) {
 
   const stored = options.stored || {};                 // what earlier visits left in the browser's storage
   const saved = new Map();                             // what this visit writes there
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  // What the markup hides (as `aria-hidden` does not) starts hidden on the fake page too.
+  const hiddenAtStart = new Set();
+  for (const [, , attributes] of html.matchAll(/<([a-z0-9]+)((?:\s[^>]*)?)>/gi)) {
+    const id = /\bid="([^"]+)"/.exec(attributes);
+    if (id && /(^|\s)hidden(?=[\s=>/]|$)/.test(attributes)) hiddenAtStart.add(id[1]);
+  }
   const elements = new Map();
   const document = {
     title: '',
     documentElement: { lang: '' },
     getElementById(id) {
-      if (!elements.has(id)) elements.set(id, new FakeElement(id === 'board' ? 'canvas' : 'div'));
+      if (!elements.has(id)) {
+        const el = new FakeElement(id === 'board' ? 'canvas' : 'div');
+        el.hidden = hiddenAtStart.has(id);
+        elements.set(id, el);
+      }
       return elements.get(id);
     },
     createElement: (tag) => new FakeElement(tag),
@@ -148,7 +159,6 @@ function boot(options = {}) {
     badge.rect = rect({ left: 10, top: boardBox.top + 10, ...options.score });
   }
 
-  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const scripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g), (match) => match[1]);
   assert.ok(scripts.length >= 2, 'index.html lists the game scripts');
   for (const file of scripts) {
@@ -181,6 +191,16 @@ function boot(options = {}) {
 }
 
 const game = (app) => app.context.diceWars.app.game;
+
+/** The three speed buttons in the top bar, and which of them is in force. */
+const speedButtons = (app) => app.el('speed').children;
+const pressedSpeed = (app) => speedButtons(app).findIndex((button) => button.getAttribute('aria-pressed') === 'true');
+
+/** A slider moved to a value, as a finger or a mouse would leave it. */
+function slide(app, id, value) {
+  app.el(id).value = String(value);
+  app.el(id).dispatch('input');
+}
 
 /** What the throw panel shows for each side: who, in what role, and their total once the dice have settled. */
 function captions(app) {
@@ -294,7 +314,7 @@ function throwOnce(app) {
 /**
  * Lays the game out one throw from a win, on your turn: you hold every territory
  * but one, which an enemy holds with a single die, and your territory next door
- * holds twelve. Returns the two territories' spots on the board, for clicking.
+ * holds a full stack. Returns the two territories' spots on the board, for clicking.
  */
 function oneThrowFromWinning(app) {
   startIntoHumanTurn(app);
@@ -313,7 +333,7 @@ function oneThrowFromWinning(app) {
     g.owner.fill(me);
     g.owner[to] = foe;
     g.dice.fill(1);
-    g.dice[from] = state.DW.MAX_DICE;
+    g.dice[from] = g.maxDice;
     for (const player of g.players) g.refresh(player.id);
     state.renderer.invalidate();
     app.draw();                                                     // the towers are drawn, and with them their hit boxes
@@ -353,12 +373,23 @@ test('the page boots to the menu', () => {
   assert.equal(app.el('size').max, String(diceWars.DW.MAP_MAX_TERRITORIES));
   assert.equal(app.el('size').value, String(diceWars.DW.MAP_TERRITORIES));
   assert.equal(app.el('size-value').textContent, '27 territories');
+  // The max-dice slider and the starting-dice scale.
+  assert.deepEqual([app.el('stack').min, app.el('stack').max, app.el('stack').value], ['2', '16', '8']);
+  assert.equal(app.el('stack-value').textContent, '8');
+  assert.equal(game(app).maxDice, 8);
+  assert.deepEqual([app.el('opening').min, app.el('opening').max, app.el('opening').value], ['1', '5', '3']);
+  assert.equal(app.el('opening-value').textContent, 'Medium');
+  // Three speeds in the top bar, the first in force.
+  assert.equal(Array.from(speedButtons(app), (button) => button.textContent).join('|'), 'Normal|Fast|Fastest');
+  assert.equal(pressedSpeed(app), 0);
   // The fireworks wait on a canvas of their own, inside the result screen (over its
   // backdrop, behind its panel), until a game is won.
   const page = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.match(page, /<div class="overlay" id="result-overlay"[^>]*>\s*<canvas class="fireworks" id="fireworks" aria-hidden="true" hidden><\/canvas>/);
   assert.equal(Array.from(page.matchAll(/id="fireworks"/g)).length, 1, 'and there is the one canvas');
   assert.equal(diceWars.fireworks.running, false);
+  // The window that offers the rest of the island waits hidden until you hold two thirds of it.
+  assert.equal(app.el('offer-overlay').hidden, true);
 });
 
 test('the interface follows the browser language and the toggle', () => {
@@ -432,7 +463,7 @@ test('a whole game plays out to the result screen, then starts over', () => {
   assert.equal(log.length, Math.min(LOG_MAX, order.length));
   assert.deepEqual(plain(log), plain(order.slice(-LOG_MAX).reverse()), 'newest first');
   for (const entry of log) {
-    assert.ok(entry.attack >= 1 && entry.attack <= diceWars.DW.MAX_DICE && entry.defend >= 1 && entry.defend <= diceWars.DW.MAX_DICE, 'a territory holds 1 to 12 dice');
+    assert.ok(entry.attack >= 1 && entry.attack <= game(app).maxDice && entry.defend >= 1 && entry.defend <= game(app).maxDice, 'a territory holds from one die up to the stack limit');
     assert.ok(entry.attackSum >= entry.attack && entry.attackSum <= entry.attack * 6, 'the score is the sum of the dice');
     assert.ok(entry.defendSum >= entry.defend && entry.defendSum <= entry.defend * 6);
     assert.equal(entry.success, entry.attackSum > entry.defendSum, 'the attacker has to score higher');
@@ -654,13 +685,12 @@ test('switching language mid-game rewords whatever is on screen', () => {
 
   app.el('lang').dispatch('click');                               // while the dice are still rolling
   assert.equal(app.el('status').textContent, 'Вы атакуете: ' + t('color.' + COLOURS[defender]));
-  assert.equal(diceWars.app.battle.labels.join('|'), 'Атака|Оборона');
   assert.equal(diceWars.app.battle.verdict, diceWars.app.battle.success ? 'Территория захвачена!' : 'Оборона выстояла');
   assert.deepEqual(captions(app), [
     { role: 'Атака', who: 'Вы', total: '' },
     { role: 'Оборона', who: t('color.' + COLOURS[defender]), total: '' },
   ], 'the throw panel follows');
-  assert.equal(app.el('speed').textContent, 'Обычно', 'the rest of the controls follow');
+  assert.equal(Array.from(speedButtons(app), (button) => button.textContent).join('|'), 'Обычно|Быстро|Мгновенно', 'the rest of the controls follow');
 
   app.runUntilIdle();
   assert.equal(diceWars.app.phase, 'human');
@@ -777,13 +807,15 @@ test('the start screen deals another island until there is one you like', () => 
 test('settings buttons toggle and persist', () => {
   const saved = new Map();
   const app = boot();
-  const { diceWars } = app.context;
   app.context.localStorage.setItem = (key, value) => saved.set(key, value);
+  const words = () => Array.from(speedButtons(app), (button) => button.textContent).join('|');
 
-  app.el('speed').dispatch('click');
-  assert.equal(app.el('speed').textContent, 'Fast');
-  assert.equal(app.el('speed').getAttribute('aria-pressed'), 'true');
-  assert.equal(saved.get('dicewars:fast'), 'true');
+  assert.equal(words(), 'Normal|Fast|Fastest', 'three speeds, of which the first is in force');
+  assert.equal(pressedSpeed(app), 0);
+  speedButtons(app)[2].dispatch('click');
+  assert.equal(pressedSpeed(app), 2, 'Fastest is in force');
+  assert.equal(saved.get('dicewars:speed'), '2');
+  assert.ok(!saved.has('dicewars:fast'), 'kept under its own name');
 
   app.el('sound').dispatch('click');
   assert.equal(app.el('sound').classList.contains('is-muted'), true);
@@ -791,8 +823,36 @@ test('settings buttons toggle and persist', () => {
   assert.equal(app.el('sound').title, 'Sound is off');
   assert.equal(saved.get('dicewars:sound'), 'false');
 
-  app.el('speed').dispatch('click');
-  assert.equal(app.el('speed').textContent, 'Normal', 'and back again');
+  speedButtons(app)[0].dispatch('click');
+  assert.equal(pressedSpeed(app), 0, 'and back again');
+  assert.equal(saved.get('dicewars:speed'), '0');
+});
+
+test('the speed in force decides how long the game pauses, whatever the system asks of animations', () => {
+  // One throw of your own, from the click that starts it until the dice have settled and been counted.
+  const settle = (app) => {
+    startIntoHumanTurn(app);
+    const plan = humanTurnWithAttack(app);
+    const board = app.el('board');
+    const began = app.clock.now;
+    board.dispatch('pointerdown', plan.fromPoint);
+    board.dispatch('pointerdown', plan.toPoint);
+    while (app.context.diceWars.app.battle) {
+      app.advance(16);
+      app.draw();
+    }
+    return app.clock.now - began;
+  };
+  for (const reducedMotion of [false, true]) {
+    const taken = [0, 1, 2].map((speed) => settle(boot({ reducedMotion, stored: { 'dicewars:speed': String(speed) } })));
+    assert.ok(Math.abs(taken[0] - 1650) <= 32, `normal: the dice take their time (${taken[0]} ms)`);
+    assert.ok(Math.abs(taken[1] - 578) <= 32, `fast: about a third of it (${taken[1]} ms)`);
+    assert.ok(Math.abs(taken[2] - 165) <= 32, `fastest: a tenth (${taken[2]} ms)`);
+    assert.ok(taken[0] > taken[1] * 2 && taken[1] > taken[2] * 2, 'each plainly quicker than the one before');
+  }
+  assert.equal(pressedSpeed(boot({ stored: { 'dicewars:fast': 'true' } })), 1, 'whoever had the old fast switch has the fast speed');
+  assert.equal(pressedSpeed(boot({ stored: { 'dicewars:speed': '9' } })), 2, 'out of range is brought to the nearest end');
+  assert.equal(pressedSpeed(boot({ stored: { 'dicewars:speed': '"quick"' } })), 0, 'and nonsense to the usual');
 });
 
 test('the player count can be chosen before the game', () => {
@@ -955,11 +1015,10 @@ test('on a phone the island is laid out in the part of the board above the menu 
 test('the island-size slider chooses how many territories an island is cut into', () => {
   const app = boot();
   const { diceWars } = app.context;
-  const pick = (count) => { app.el('size').value = String(count); app.el('size').dispatch('input'); };
   assert.equal(game(app).territories.length, 27, 'the usual island by default');
-  for (const count of [40, 15, 33]) {
+  for (const count of [50, 10, 33]) {
     const before = game(app);
-    pick(count);
+    slide(app, 'size', count);
     assert.equal(game(app).territories.length, count, `${count} territories`);
     assert.notEqual(game(app), before, 'another island is dealt');
     assert.equal(app.el('size-value').textContent, `${count} territories`);
@@ -969,16 +1028,16 @@ test('the island-size slider chooses how many territories an island is cut into'
     assert.doesNotThrow(() => app.draw(), 'the board paints');
   }
 
-  pick(40);
+  slide(app, 'size', 50);
   app.el('reroll').dispatch('click');
-  assert.equal(game(app).territories.length, 40, 'Another island keeps to the size');
+  assert.equal(game(app).territories.length, 50, 'Another island keeps to the size');
   app.el('start').dispatch('click');
-  assert.equal(game(app).territories.length, 40, 'and so does the game that starts');
+  assert.equal(game(app).territories.length, 50, 'and so does the game that starts');
   for (let rounds = 0; diceWars.app.phase !== 'human' && diceWars.app.phase !== 'over'; rounds++) {
-    assert.ok(rounds < 400, 'the game on forty territories gets going');
+    assert.ok(rounds < 400, 'the game on fifty territories gets going');
     app.runUntilIdle();
   }
-  assert.equal(game(app).territories.length, 40);
+  assert.equal(game(app).territories.length, 50);
 });
 
 test('the island size chosen is kept for the next visit', () => {
@@ -986,22 +1045,106 @@ test('the island size chosen is kept for the next visit', () => {
   assert.equal(game(again).territories.length, 34);
   assert.equal(again.el('size').value, '34');
   assert.equal(again.el('size-value').textContent, '34 territories');
-  for (const [kept, count] of [['100', 40], ['3', 15], ['12.9', 15], ['"big"', 27], ['null', 27]]) {
+  for (const [kept, count] of [['100', 50], ['3', 10], ['12.9', 12], ['"big"', 27], ['null', 27]]) {
     const app = boot({ stored: { 'dicewars:territories': kept } });
     assert.equal(game(app).territories.length, count, kept);
   }
 });
 
-test('the slider counts territories in proper Russian', () => {
-  const app = boot({ language: 'ru-RU' });
-  for (const [count, words] of [[15, '15 территорий'], [21, '21 территория'], [22, '22 территории'], [25, '25 территорий'], [31, '31 территория'], [34, '34 территории'], [40, '40 территорий']]) {
-    app.el('size').value = String(count);
-    app.el('size').dispatch('input');
-    assert.equal(app.el('size-value').textContent, words);
+test('the max-dice slider sets how many dice a territory may hold, for the next game', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const { DW, renderer, table } = diceWars;
+  assert.deepEqual([app.el('stack').min, app.el('stack').max, app.el('stack').value], ['2', '16', '8'], 'from 2 to 16, and 8 unless chosen');
+  assert.equal(app.el('stack-value').textContent, '8');
+  assert.equal(game(app).maxDice, 8);
+  for (const limit of [16, 2, 12]) {
+    slide(app, 'stack', limit);
+    assert.equal(game(app).maxDice, limit, 'the island on show is dealt for the new limit');
+    assert.ok(Array.from(game(app).dice).every((n) => n >= 1 && n <= limit), 'and no stack stands above it');
+    assert.equal(app.el('stack-value').textContent, String(limit));
+    assert.equal(app.saved.get('dicewars:maxDice'), String(limit), 'and the choice is remembered');
+    const packs = Math.ceil(limit / 4);
+    assert.equal(renderer.packs, packs, 'the board keeps room for a tower of that many packs');
+    assert.equal(table.rows, Math.ceil(packs / 2), 'and the throw panel for as many rows of them');
+    assert.doesNotThrow(() => app.draw(), 'the board paints');
   }
-  assert.equal(app.el('size').getAttribute('aria-valuetext'), '40 территорий');
+
+  slide(app, 'stack', 16);
+  app.el('start').dispatch('click');
+  assert.equal(game(app).maxDice, 16, 'and so does the game that starts');
+  assert.equal(table.rows, 2, 'sixteen dice are thrown as four packs, two to a row');
+
+  for (const [kept, limit] of [['16', 16], ['"a dozen"', 8], ['1', 2], ['99', 16], ['12.9', 12]]) {
+    const again = boot({ stored: { 'dicewars:maxDice': kept } });
+    assert.equal(game(again).maxDice, limit, kept);
+    assert.equal(again.el('stack').value, String(limit), kept);
+    assert.equal(again.el('stack-value').textContent, String(limit), kept);
+    assert.equal(again.context.diceWars.renderer.packs, Math.ceil(limit / 4), kept);
+  }
 });
 
+test('the starting-dice scale sets how full the territories are when the game begins', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const { DW } = diceWars;
+  const t = DW.t;
+  assert.deepEqual([app.el('opening').min, app.el('opening').max, app.el('opening').value], ['1', '5', '3'], 'a scale of five points, standing in the middle');
+  assert.equal(app.el('opening-value').textContent, 'Medium');
+  const perPlayer = () => game(app).players.map((p) => p.dice / p.territories);
+  const dice = () => Array.from(game(app).dice);
+  for (const [level, name, share] of [[1, 'Minimal', 1], [2, 'Small', 2], [4, 'Many', 4], [5, 'Full', 8]]) {
+    slide(app, 'opening', level);
+    assert.equal(app.el('opening-value').textContent, name);
+    assert.equal(app.el('opening').getAttribute('aria-valuetext'), name, 'the scale says where it stands');
+    assert.ok(perPlayer().every((average) => average === share), `${name}: ${share} dice a territory on average`);
+    if (level === 1 || level === 5) assert.ok(dice().every((n) => n === share), `${name}: exactly ${share} on each`);
+    assert.equal(app.saved.get('dicewars:start'), String(level), 'and the choice is remembered');
+    assert.equal(diceWars.app.phase, 'menu', 'still on the start screen');
+  }
+  assert.equal(t('opening.1') + '|' + t('opening.2') + '|' + t('opening.3') + '|' + t('opening.4') + '|' + t('opening.5'), 'Minimal|Small|Medium|Many|Full');
+
+  slide(app, 'opening', 5);
+  slide(app, 'stack', 16);
+  assert.ok(dice().every((n) => n === 16), 'full stacks of whichever limit is set');
+  app.el('start').dispatch('click');
+  assert.ok(Array.from(game(app).dice).every((n) => n === 16), 'and so the game that starts begins');
+
+  for (const [kept, level, share] of [['5', 5, 8], ['"many"', 3, 3], ['0', 1, 1], ['9', 5, 8], ['"4"', 4, 4]]) {
+    const again = boot({ stored: { 'dicewars:start': kept } });
+    assert.equal(again.el('opening').value, String(level), kept);
+    assert.equal(again.el('opening-value').textContent, t('opening.' + level), kept);
+    const you = game(again).players[0];
+    assert.equal(you.dice / you.territories, share, kept);
+  }
+  const russian = boot({ language: 'ru-RU' });
+  const ru = russian.context.diceWars.DW;
+  slide(russian, 'opening', 4);
+  assert.equal(russian.el('opening-value').textContent, 'Много');
+  assert.equal(russian.el('opening').getAttribute('aria-valuetext'), 'Много');
+  for (const [level, name] of [[1, 'Минимум'], [2, 'Мало'], [3, 'Средне'], [4, 'Много'], [5, 'Максимум']]) assert.equal(ru.t('opening.' + level), name);
+  assert.equal(ru.t('maxDice'), 'Лимит кубиков');
+  assert.equal(ru.t('opening'), 'Кубики на старте');
+  assert.equal(ru.t('speed.fastest'), 'Мгновенно');
+});
+
+test('the rules name the stack limit in force', () => {
+  const { DW } = boot({ language: 'ru-RU' }).context;
+  DW.setLang('en');
+  assert.equal(DW.t('rules.1', { n: 16 }), 'Each territory holds up to 16 dice. Capture every territory to win.');
+  assert.equal(DW.t('rules.1', { n: 2 }), 'Each territory holds up to 2 dice. Capture every territory to win.');
+  DW.setLang('ru');
+  assert.equal(DW.t('rules.1', { n: 16 }), 'На каждой территории от 1 до 16 кубиков. Победит тот, кто захватит все территории.');
+});
+
+test('the slider counts territories in proper Russian', () => {
+  const app = boot({ language: 'ru-RU' });
+  for (const [count, words] of [[10, '10 территорий'], [21, '21 территория'], [22, '22 территории'], [25, '25 территорий'], [31, '31 территория'], [34, '34 территории'], [50, '50 территорий']]) {
+    slide(app, 'size', count);
+    assert.equal(app.el('size-value').textContent, words);
+  }
+  assert.equal(app.el('size').getAttribute('aria-valuetext'), '50 территорий');
+});
 
 test("the island keeps clear of the score in the board's corner", () => {
   const score = { width: 96, height: 34 };                            // the score's size, in the board's top-left corner
@@ -1059,84 +1202,89 @@ test("the island keeps clear of the score in the board's corner", () => {
   }
 });
 
-test('a full tower of twelve dice stands three packs tall, on the board and in the throw panel', () => {
-  const app = boot();
-  const { diceWars } = app.context;
-  const { DW, renderer } = diceWars;
-  startIntoHumanTurn(app);
-  const g = game(app);
-  const me = g.players.find((p) => p.isHuman).id;
-  const at = (id) => ({ clientX: renderer.centres[g.territories[id].centre * 2], clientY: renderer.centres[g.territories[id].centre * 2 + 1] });
-  /** A territory of yours with `attack` dice next to an enemy one with `defend`, both tappable where they stand. */
-  const pairWith = (attack, defend) => {
-    for (const from of g.territoriesOf(me)) {
-      const to = g.territories[from].neighbours.find((n) => g.owner[n] !== me);
-      if (to == null) continue;
-      g.dice[from] = attack;
-      g.dice[to] = defend;
+test('a full tower stands a pack for every four dice of the stack limit, on the board and in the throw panel', () => {
+  for (const limit of [8, 12, 16]) {
+    const app = boot({ stored: { 'dicewars:maxDice': String(limit) } });
+    const { diceWars } = app.context;
+    const { DW, renderer } = diceWars;
+    const packs = Math.ceil(limit / 4);                               // packs in a full tower, two to a row in the panel
+    const where = `${limit} dice: `;
+    startIntoHumanTurn(app);
+    const g = game(app);
+    const me = g.players.find((p) => p.isHuman).id;
+    const at = (id) => ({ clientX: renderer.centres[g.territories[id].centre * 2], clientY: renderer.centres[g.territories[id].centre * 2 + 1] });
+    /** A territory of yours with `attack` dice next to an enemy one with `defend`, both tappable where they stand. */
+    const pairWith = (attack, defend) => {
+      for (const from of g.territoriesOf(me)) {
+        const to = g.territories[from].neighbours.find((n) => g.owner[n] !== me);
+        if (to == null) continue;
+        g.dice[from] = attack;
+        g.dice[to] = defend;
+        app.draw();
+        if (renderer.territoryAt(at(from).clientX, at(from).clientY) === from && renderer.territoryAt(at(to).clientX, at(to).clientY) === to) return { from, to };
+        g.dice[from] = 1;
+        g.dice[to] = 1;
+      }
+      return null;
+    };
+    const drawn = [];
+    const drawPack = DW.drawPack;
+    DW.drawPack = (ctx, x, y, size, faces, ...rest) => { drawn.push({ x, y, size, dice: faces.length }); return drawPack(ctx, x, y, size, faces, ...rest); };
+    const throwDice = (pair) => {
+      drawn.length = 0;
+      app.el('board').dispatch('pointerdown', at(pair.from));
+      app.el('board').dispatch('pointerdown', at(pair.to));
+      app.runUntilIdle();
       app.draw();
-      if (renderer.territoryAt(at(from).clientX, at(from).clientY) === from && renderer.territoryAt(at(to).clientX, at(to).clientY) === to) return { from, to };
-      g.dice[from] = 1;
-      g.dice[to] = 1;
-    }
-    return null;
-  };
-  const packs = [];
-  const drawPack = DW.drawPack;
-  DW.drawPack = (ctx, x, y, size, faces, ...rest) => { packs.push({ x, y, size, dice: faces.length }); return drawPack(ctx, x, y, size, faces, ...rest); };
-  const throwDice = (pair) => {
-    packs.length = 0;
-    app.el('board').dispatch('pointerdown', at(pair.from));
-    app.el('board').dispatch('pointerdown', at(pair.to));
-    app.runUntilIdle();
-    app.draw();
-  };
-  try {
-    const dozen = pairWith(DW.MAX_DICE, DW.MAX_DICE);
-    assert.ok(dozen, 'a twelve-dice territory that can be tapped');
-    app.draw();
-    const tower = renderer.stacks.find((stack) => stack.id === dozen.from);
-    assert.equal(tower.cubes.length, 12, 'every die is on the board');
-    const a = tower.cubes[0][2];
-    const tops = tower.cubes.map((die) => die[1]);
-    assert.ok(Math.abs(Math.max(...tops) - Math.min(...tops) - DW.PACK_HEIGHT * a) < 1e-9, 'three packs high, each resting on the one below');
-    assert.ok(Math.min(...tops) - a / 2 >= tower.y - 1e-9, 'and the top pack is inside the hit box of its tower');
-
-    throwDice(dozen);
-    assert.deepEqual(packs.map((pack) => pack.dice), [4, 4, 4, 4, 4, 4], 'twelve dice a side, in three packs');
-    const step = DW.PACK_HEIGHT - 2;                                  // between the dice of one pack
-    const canvasOf = (side) => parseFloat(app.el(side ? 'throw-defence' : 'throw-attack').querySelector('.throw__dice').style.height);
-    for (const side of [0, 1]) {
-      const mine = packs.slice(side * 3, side * 3 + 3);
+    };
+    /** One side of the throw on show: its packs, the room they were given, and how far up and down they reach. */
+    const side = (index, mine) => {
       const size = mine[0].size;
-      const height = canvasOf(side);
-      assert.ok(mine[2].y > mine[0].y, 'the third pack takes a second row below the first two');
-      assert.ok(Math.abs(mine[2].x - 80) < 1e-9, 'on its own, in the middle');
-      const top = Math.min(...mine.map((pack) => pack.y)) - (step / 2 + 0.5) * size;
-      const bottom = Math.max(...mine.map((pack) => pack.y)) + (step / 2 + 1.5) * size;
-      assert.ok(top >= 0 && bottom <= height + 1e-9, `all twelve dice fit in the panel: from ${top} to ${bottom} of ${height}`);
-      assert.ok(height > 2 * DW.PACK_HEIGHT * size, 'the panel keeps room for two rows of packs');
-    }
+      const height = parseFloat(app.el(index ? 'throw-defence' : 'throw-attack').querySelector('.throw__dice').style.height);
+      const step = DW.PACK_HEIGHT - 2;                                // between the dice of one pack
+      return {
+        mine, height,
+        top: Math.min(...mine.map((pack) => pack.y)) - (step / 2 + 0.5) * size,
+        bottom: Math.max(...mine.map((pack) => pack.y)) + (step / 2 + 1.5) * size,
+      };
+    };
+    try {
+      const full = pairWith(limit, limit);
+      assert.ok(full, where + 'a territory that can be tapped');
+      app.draw();
+      const tower = renderer.stacks.find((stack) => stack.id === full.from);
+      assert.equal(tower.cubes.length, limit, where + 'every die is on the board');
+      const a = tower.cubes[0][2];
+      const tops = tower.cubes.map((die) => die[1]);
+      assert.ok(Math.abs(Math.max(...tops) - Math.min(...tops) - (DW.PACK_HEIGHT + packs - 3) * a) < 1e-9, where + `${packs} packs high, each resting on the one below`);
+      assert.ok(Math.min(...tops) - a / 2 >= tower.y - 1e-9, where + 'and the top pack is inside the hit box of its tower');
 
-    // A shorter throw sits in the middle of that same room, so the panel never changes height.
-    const short = pairWith(5, 3);
-    assert.ok(short, 'a smaller pair to throw with');
-    throwDice(short);
-    assert.deepEqual(packs.map((pack) => pack.dice), [4, 1, 3]);
-    for (const [side, mine] of [[0, packs.slice(0, 2)], [1, packs.slice(2)]]) {
-      const size = mine[0].size;
-      const height = canvasOf(side);
-      assert.equal(canvasOf(side) > 2 * DW.PACK_HEIGHT * size, true);
-      const top = Math.min(...mine.map((pack) => pack.y)) - (step / 2 + 0.5) * size;
-      const bottom = Math.max(...mine.map((pack) => pack.y)) + (step / 2 + 1.5) * size;
-      assert.ok(Math.abs(top - (height - bottom)) <= 2, `the row is centred: ${top} above, ${height - bottom} below`);
+      throwDice(full);
+      assert.equal(diceWars.table.rows, Math.ceil(packs / 2), where + 'the panel keeps a row for every two packs');
+      assert.deepEqual(drawn.map((pack) => pack.dice), Array.from({ length: 2 * packs }, () => 4), where + 'as many dice a side, in packs of four');
+      for (const index of [0, 1]) {
+        const { mine, height, top, bottom } = side(index, drawn.slice(index * packs, index * packs + packs));
+        for (let p = 2; p < packs; p++) assert.ok(mine[p].y > mine[0].y, where + `pack ${p + 1} takes a row below the first two`);
+        if (packs % 2 === 1) assert.ok(Math.abs(mine[packs - 1].x - 80) < 1e-9, where + 'and the last of them is on its own, in the middle');
+        assert.ok(top >= 0 && bottom <= height + 1e-9, where + `all of them fit in the panel: from ${top} to ${bottom} of ${height}`);
+      }
+
+      // A shorter throw sits in the middle of that same room, so the panel never changes height.
+      const short = pairWith(5, 3);
+      assert.ok(short, where + 'a smaller pair to throw with');
+      throwDice(short);
+      assert.deepEqual(drawn.map((pack) => pack.dice), [4, 1, 3]);
+      for (const [index, mine] of [[0, drawn.slice(0, 2)], [1, drawn.slice(2)]]) {
+        const { height, top, bottom } = side(index, mine);
+        assert.ok(Math.abs(top - (height - bottom)) <= 2, where + `the throw sits in the middle: ${top} above, ${height - bottom} below`);
+      }
+    } finally {
+      DW.drawPack = drawPack;
     }
-  } finally {
-    DW.drawPack = drawPack;
   }
 });
 
-/** Wins the game with a click on each of two territories, as on the page: twelve dice against one. */
+/** Wins the game with a click on each of two territories, as on the page: a full stack against one die. */
 function winByClicking(app) {
   const plan = oneThrowFromWinning(app);
   app.el('board').dispatch('pointerdown', plan.fromPoint);
@@ -1204,17 +1352,282 @@ test('leaving the result screen stops the fireworks', () => {
   quiet('and nothing goes up in the game that follows');
 });
 
-test('for those who ask for less motion, a win goes without fireworks', () => {
+test('a system that asks for less motion still gets its fireworks on a win', () => {
+  // The ask used to switch the show off altogether, which to anyone who happened
+  // to have it set looked simply as though the game had no fireworks.
   const app = boot({ reducedMotion: true });
-  const { diceWars } = app.context;
+  const sky = app.context.diceWars.fireworks;
   app.el('fireworks').hidden = true;                                // as the page has it until a game is won
   winByClicking(app);
-  assert.equal(game(app).winner, game(app).players.findIndex((p) => p.isHuman), 'you have taken the island');
-  assert.equal(diceWars.fireworks.running, false, 'the win is celebrated in silence and stillness');
-  for (let frame = 0; frame < 60 * 10; frame++) {
+  assert.equal(sky.running, true, 'the show starts all the same');
+  assert.equal(app.el('fireworks').hidden, false);
+  let bursts = 0;
+  for (let frame = 0; frame < 60 * 4 && !bursts; frame++) {
     app.advance(16);
     app.draw();
+    bursts = sky.sparks.length;
   }
-  assert.equal(diceWars.fireworks.rockets.length + diceWars.fireworks.sparks.length, 0, 'nothing goes up');
-  assert.equal(app.el('fireworks').hidden, true, 'and the canvas stays out of the way');
+  assert.ok(bursts > 0, 'and goes off');
+});
+
+/** You, in the game on the page. */
+const meIn = (app) => game(app).players.find((p) => p.isHuman).id;
+
+/**
+ * Lays the game out with you holding `mine` territories in one connected
+ * piece, `stack` dice on each, and player 1 all the rest with `theirs` on each;
+ * everyone else is out of it. Returns your territories in the order they were
+ * found from the first, so the last of them lie farthest out.
+ */
+function layOut(app, { mine, stack, theirs = 1 }) {
+  const g = game(app);
+  const me = meIn(app);
+  const found = [0];
+  for (let i = 0; found.length < mine; i++) {
+    for (const n of g.territories[found[i]].neighbours) if (found.length < mine && !found.includes(n)) found.push(n);
+  }
+  g.owner.fill(1);
+  g.dice.fill(theirs);
+  for (const t of found) {
+    g.owner[t] = me;
+    g.dice[t] = stack;
+  }
+  g.players.forEach((p) => {
+    p.stock = 0;
+    g.refresh(p.id);
+  });
+  app.context.diceWars.renderer.invalidate();
+  return found;
+}
+
+/** Back to the start screen, the way a player goes: through the menu. */
+function toStartScreen(app) {
+  if (app.context.diceWars.app.phase === 'menu') return;
+  app.el('menu').dispatch('click');                     // from play: the pause menu; from a result: the start screen
+  if (!app.el('resume').hidden) app.el('reroll').dispatch('click');   // and out of the pause menu by another island
+  assert.equal(app.context.diceWars.app.phase, 'menu');
+}
+
+/**
+ * Gets you to the offer: a fresh game, two thirds of the island held in
+ * stacks of eight against the enemy's single dice, and the turn passed.
+ * Returns how many territories were left to the enemy.
+ */
+function toTheOffer(app) {
+  toStartScreen(app);
+  startIntoHumanTurn(app);
+  const g = game(app);
+  const mine = Math.ceil((2 * g.territories.length) / 3);
+  layOut(app, { mine, stack: 8 });
+  app.el('end-turn').dispatch('click');
+  app.runUntilIdle();
+  return g.territories.length - mine;
+}
+
+test('with two thirds of the territories and of the dice, you are offered the rest of the island', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  assert.equal(toTheOffer(app), 9, 'nine territories of twenty-seven were left');
+  assert.equal(diceWars.app.phase, 'offer');
+  assert.equal(app.el('offer-overlay').hidden, false);
+  assert.equal(app.el('end-turn').disabled, true, 'the game waits for your answer');
+  assert.equal(app.timers.size, 0, 'and nothing runs behind the window');
+
+  app.el('offer-stay').dispatch('click');
+  assert.equal(diceWars.app.phase, 'human', 'keep playing, and the turn is yours');
+  assert.equal(app.el('offer-overlay').hidden, true);
+  assert.equal(app.el('end-turn').disabled, false);
+  app.el('end-turn').dispatch('click');
+  app.runUntilIdle();
+  assert.equal(diceWars.app.phase, 'human', 'you are not asked twice in one game');
+  assert.equal(app.el('offer-overlay').hidden, true);
+
+  toTheOffer(app);                                      // a new game asks anew
+  assert.equal(diceWars.app.phase, 'offer');
+  assert.equal(app.el('offer-overlay').hidden, false);
+});
+
+test('take it all, and the rest of the island is taken for you, throw after throw', () => {
+  // At every speed a throw of the sweep takes well under a second.
+  for (const [speed, under] of [[0, 700], [1, 700], [2, 200]]) {
+    const app = boot({ stored: { 'dicewars:speed': String(speed) } });
+    const { diceWars } = app.context;
+    const left = toTheOffer(app);
+    const g = game(app);
+    const me = meIn(app);
+    const scoreBefore = diceWars.score.all;
+    const thrown = followLog(app);
+    const start = app.clock.now;
+    assert.equal(pressedSpeed(app), speed);
+
+    app.el('offer-take').dispatch('click');
+    assert.equal(app.el('offer-overlay').hidden, true);
+    assert.equal(diceWars.app.phase, 'battle', 'the first throw is on at once');
+    app.runUntilIdle();
+
+    assert.equal(g.winner, me, `speed ${speed}: the island is yours`);
+    assert.equal(diceWars.app.phase, 'over');
+    assert.equal(g.current, me, 'all of it on the one turn');
+    assert.equal(thrown.length, left, 'a throw for every territory that was left');
+    assert.ok(thrown.every((entry) => entry.attacker === me && entry.success), 'and every one of them was won');
+    assert.equal(diceWars.score.all, scoreBefore + left, 'a point a territory, as with any other');
+    assert.equal(Number(JSON.parse(app.saved.get('dicewars:score'))), scoreBefore + left, 'kept for the next visit');
+    const took = app.clock.now - start;
+    assert.ok(took < left * under + 2 * under, `speed ${speed}: ${took} ms for ${left} throws`);
+    assert.equal(app.el('result-overlay').hidden, false);
+    assert.equal(app.el('result-title').textContent, 'You conquered the island!');
+    assert.equal(diceWars.fireworks.running, true, 'and the fireworks are going');
+  }
+});
+
+test('the throw that gets you two thirds of the island brings the offer at once', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  startIntoHumanTurn(app);
+  const g = game(app);
+  const me = meIn(app);
+  const mine = Math.ceil((2 * g.territories.length) / 3);
+  const found = layOut(app, { mine, stack: 8 });
+  const at = (id) => {
+    const cell = g.territories[id].centre;
+    return { clientX: diceWars.renderer.centres[cell * 2], clientY: diceWars.renderer.centres[cell * 2 + 1] };
+  };
+  // Hand your farthest territories back to the enemy, one at a time from the
+  // edge, until one of them and a neighbour of yours can both be clicked.
+  let plan = null;
+  for (let k = mine - 1; k >= 0 && !plan; k--) {
+    if (k < mine - 1) {
+      g.owner[found[k + 1]] = me;
+      g.dice[found[k + 1]] = 8;
+    }
+    const to = found[k];
+    g.owner[to] = 1;
+    g.dice[to] = 1;
+    g.players.forEach((p) => g.refresh(p.id));
+    diceWars.renderer.invalidate();
+    app.draw();
+    for (const from of g.territories[to].neighbours) {
+      if (g.owner[from] !== me || diceWars.renderer.territoryAt(at(from).clientX, at(from).clientY) !== from) continue;
+      if (diceWars.renderer.territoryAt(at(to).clientX, at(to).clientY) !== to) continue;
+      plan = { from, to };
+      break;
+    }
+  }
+  assert.ok(plan, 'a frontier territory of yours that can be clicked, next to one of the enemy that can');
+  assert.equal(g.dominates(me, 2, 3), false, 'you are one territory short of two thirds');
+  assert.equal(diceWars.app.phase, 'human');
+
+  app.el('board').dispatch('pointerdown', at(plan.from));
+  app.el('board').dispatch('pointerdown', at(plan.to));
+  app.runUntilIdle();
+  assert.equal(g.owner[plan.to], me, 'eight dice against one cannot lose');
+  assert.equal(diceWars.app.phase, 'offer', 'and the offer comes with the throw');
+  assert.equal(app.el('offer-overlay').hidden, false);
+});
+
+test('two thirds of the territories alone, or of the dice alone, bring no offer', () => {
+  const layouts = [
+    { mine: (total) => Math.ceil((2 * total) / 3), stack: 1, theirs: 4, why: 'the territories, a third of the dice' },
+    { mine: (total) => Math.floor(total / 3), stack: 8, theirs: 1, why: 'four fifths of the dice, a third of the territories' },
+  ];
+  for (const layout of layouts) {
+    const app = boot();
+    const { diceWars } = app.context;
+    startIntoHumanTurn(app);
+    const g = game(app);
+    const mine = layout.mine(g.territories.length);
+    layOut(app, { mine, stack: layout.stack, theirs: layout.theirs });
+    assert.equal(g.dominates(meIn(app), 2, 3), false, layout.why);
+    app.el('end-turn').dispatch('click');
+    app.runUntilIdle();
+    assert.notEqual(diceWars.app.phase, 'offer', layout.why);
+    assert.equal(app.el('offer-overlay').hidden, true, layout.why);
+  }
+});
+
+test('the menu can be opened over the offer, and a sweep cut short is offered again', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  toTheOffer(app);
+  app.el('menu').dispatch('click');
+  assert.equal(diceWars.app.phase, 'menu');
+  assert.equal(app.el('menu-overlay').hidden, false);
+  assert.equal(app.el('offer-overlay').hidden, true, 'the window gives way to the menu');
+  app.el('resume').dispatch('click');
+  assert.equal(diceWars.app.phase, 'offer', 'and it is back once you return');
+
+  const thrown = followLog(app);
+  app.el('offer-take').dispatch('click');
+  app.advance(100);                                     // the dice are still rolling
+  assert.equal(diceWars.app.phase, 'battle');
+  app.el('menu').dispatch('click');
+  assert.equal(app.timers.size, 0, 'the sweep is called off with the rest');
+  assert.equal(thrown.length, 0, 'the throw under way is dropped, not settled');
+  app.el('resume').dispatch('click');
+  assert.equal(diceWars.app.phase, 'offer', 'the island is as good as yours still: it is offered again');
+  app.el('offer-take').dispatch('click');
+  app.runUntilIdle();
+  assert.equal(game(app).winner, meIn(app), 'and the second time round it is finished');
+  assert.equal(thrown.length, 9, 'with a throw for every territory that was left');
+});
+
+test('a throw of the sweep that needs more dice has them brought from your reserve, or from reinforcements called up for it', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const left = toTheOffer(app);
+  const g = game(app);
+  const me = meIn(app);
+  // Single dice everywhere, and nothing in reserve: no stack of yours can attack as it stands.
+  const income = g.players[me].income;
+  g.dice.fill(1);
+  g.players.forEach((p) => {
+    p.stock = 0;
+    g.refresh(p.id);
+  });
+  const played = [];
+  const play = diceWars.sound.play;
+  diceWars.sound.play = function (name) { played.push(name); return play.call(this, name); };
+  const thrown = followLog(app);
+
+  app.el('offer-take').dispatch('click');
+  assert.equal(diceWars.app.phase, 'battle');
+  assert.equal(app.el('status').textContent, diceWars.DW.t('status.supply', { name: 'You', n: income }), 'your reinforcements are called up first');
+  assert.equal(g.players[me].stock, income - 1, 'and one of them went onto the attacker at once');
+  app.runUntilIdle();
+
+  assert.equal(g.winner, me);
+  assert.equal(thrown.length, left);
+  for (const entry of thrown) {
+    assert.equal(entry.attacker, me);
+    assert.equal(entry.success, true);
+    assert.equal(entry.attack, 2, 'each thrown by a stack raised to two dice');
+  }
+  const heard = (name) => played.filter((sound) => sound === name).length;
+  assert.deepEqual([heard('supply'), heard('dice'), heard('win')], [1, left, left], 'reinforcements once, then a throw and a capture each time');
+  const onTheMap = Array.from(g.dice).reduce((a, b) => a + b, 0);
+  assert.equal(g.players[me].dice, onTheMap, 'every die on the map is counted yours');
+  assert.equal(onTheMap + g.players[me].stock, g.territories.length + income - left, 'and none is lost or made: those there were, less the enemy\'s on the territories taken, and your reinforcements');
+});
+
+test('the offer is worded in both languages', () => {
+  const app = boot({ language: 'ru-RU' });
+  const { DW } = app.context;
+  const keys = ['offer.title', 'offer.note', 'offer.take', 'offer.stay', 'rules.7'];
+  const words = (code) => {
+    DW.setLang(code);
+    return keys.map((key) => DW.t(key));
+  };
+  const english = words('en');
+  const russian = words('ru');
+  keys.forEach((key, i) => {
+    assert.notEqual(english[i], key, `${key} in English`);
+    assert.notEqual(russian[i], key, `${key} in Russian`);
+    assert.notEqual(english[i], russian[i]);
+  });
+  const page = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  for (const part of ['title', 'note', 'take', 'stay']) {
+    assert.equal(page.split(`data-i18n="offer.${part}"`).length, 2, `the window's ${part} follows the language`);
+  }
+  for (const id of ['offer-title', 'offer-take', 'offer-stay']) assert.ok(page.includes(`id="${id}"`), `${id} is there for the page script`);
+  assert.match(page, /data-i18n="rules[.]7"/, 'and the rules tell of it');
 });

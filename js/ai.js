@@ -31,5 +31,23 @@
     return options.length ? rng.pick(options) : null;
   }
 
-  return { ai: { classic } };
+  /**
+   * The pair for the next throw when `player` takes the rest of the island:
+   * the throw along their frontier that needs the fewest dice added first, so
+   * that the attacker has at least two and as many as it attacks. Whoever is
+   * left of the enemy has a frontier with you, so there always is such a pair.
+   */
+  function sweep(game, player) {
+    let best = null;
+    for (const from of game.territoriesOf(player)) {
+      for (const to of game.territories[from].neighbours) {
+        if (game.owner[to] === player) continue;
+        const need = Math.max(0, Math.max(2, game.dice[to]) - game.dice[from]);
+        if (!best || need < best.need || (need === best.need && game.dice[to] < game.dice[best.to])) best = { from, to, need };
+      }
+    }
+    return best;
+  }
+
+  return { ai: { classic, sweep } };
 });

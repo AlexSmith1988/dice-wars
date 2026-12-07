@@ -15,7 +15,7 @@
       <h1 class="brand"><span class="brand__die" aria-hidden="true"></span><span class="brand__text" data-i18n="title">Dice Wars</span></h1>
       <p class="status" id="status" role="status"></p>
       <button class="btn btn--primary" id="end-turn" type="button" data-i18n="endTurn" disabled>End turn</button>
-      <button class="btn" id="speed" type="button" aria-pressed="false" data-i18n-title="speed.title">Normal</button>
+      <div class="seg seg--speed" id="speed" role="group" data-i18n-aria="speed.title"></div>
       <button class="btn btn--icon" id="sound" type="button" aria-pressed="true">
         <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M2.5 6h2.5L9 3v10L5 10H2.5z"/>
@@ -64,9 +64,22 @@
             <span class="field__label" id="players-label" data-i18n="players">Players</span>
             <div class="seg" id="players-choice" role="group" aria-labelledby="players-label"></div>
           </div>
+          <div class="fields--pair">
+            <div class="field">
+              <label class="field__label field__label--value" for="size"><span data-i18n="islandSize" data-i18n-title="islandSize.hint">Island size</span><b class="field__value" id="size-value">27 territories</b></label>
+              <input class="range" id="size" type="range" min="10" max="50" step="1" value="27">
+            </div>
+            <div class="field">
+              <label class="field__label field__label--value" for="stack"><span data-i18n="maxDice" data-i18n-title="maxDice.hint">Max dice</span><b class="field__value" id="stack-value">8</b></label>
+              <input class="range" id="stack" type="range" min="2" max="16" step="1" value="8">
+            </div>
+          </div>
           <div class="field">
-            <label class="field__label field__label--value" for="size"><span data-i18n="islandSize" data-i18n-title="islandSize.hint">Island size</span><b class="field__value" id="size-value">27 territories</b></label>
-            <input class="range" id="size" type="range" min="15" max="40" step="1" value="27">
+            <label class="field__label field__label--value" for="opening"><span data-i18n="opening" data-i18n-title="opening.hint">Starting dice</span><b class="field__value" id="opening-value">Medium</b></label>
+            <input class="range" id="opening" type="range" min="1" max="5" step="1" value="3">
+            <p class="scale" id="opening-scale" aria-hidden="true">
+              <span data-level="1" data-i18n="opening.1">Minimal</span><span data-level="2" data-i18n="opening.2">Small</span><span data-level="3" data-i18n="opening.3">Medium</span><span data-level="4" data-i18n="opening.4">Many</span><span data-level="5" data-i18n="opening.5">Full</span>
+            </p>
           </div>
           <div class="field">
             <span class="field__label" id="lang-label" data-i18n="language">Language</span>
@@ -80,12 +93,13 @@
           <details class="rules">
             <summary data-i18n="howToPlay">How to play</summary>
             <ol>
-              <li data-i18n="rules.1">Each territory holds up to twelve dice. Capture every territory to win.</li>
+              <li data-i18n="rules.1" data-i18n-with="maxDice">Each territory holds up to 8 dice. Capture every territory to win.</li>
               <li data-i18n="rules.2">On your turn, click one of your territories with 2 or more dice, then a neighbouring enemy territory. You can attack as often as you like.</li>
               <li data-i18n="rules.3">Both sides roll all the dice on their territory and add them up. If the attacker scores higher, the territory changes hands and all attacking dice but one move in. On a tie or a lower score, the defender keeps the territory. Either way, the attacking territory is left with one die.</li>
-              <li data-i18n="rules.4">A territory holds at most 12 dice. When you end your turn you get one new die per territory in your largest connected group, so keep your empire in one piece and split up your rivals.</li>
+              <li data-i18n="rules.4">When you end your turn you get one new die per territory in your largest connected group, so keep your empire in one piece and split up your rivals.</li>
               <li data-i18n="rules.5">New dice land on random territories. Dice that do not fit are kept in reserve for later turns, up to 64.</li>
               <li data-i18n="rules.6">Your score goes up by 1 for every territory you take and down by 1 for every one you lose, and carries over from game to game.</li>
+              <li data-i18n="rules.7">Hold two thirds of the territories and two thirds of all the dice, and the game offers to take the rest for you.</li>
             </ol>
           </details>
         </div>
@@ -109,11 +123,24 @@
     </div>
   </div>
 
+  <div class="overlay" id="offer-overlay" role="dialog" aria-modal="true" aria-labelledby="offer-title" hidden>
+    <div class="panel">
+      <h2 class="panel__title" id="offer-title" data-i18n="offer.title">The island is all but won</h2>
+      <p class="panel__lead" data-i18n="offer.note">You hold two thirds of its territories and of its dice. The rest can be taken for you, one quick throw after another.</p>
+      <div class="panel__actions">
+        <button class="btn btn--primary btn--big" id="offer-take" type="button" data-i18n="offer.take">Take it all</button>
+        <button class="btn btn--big" id="offer-stay" type="button" data-i18n="offer.stay">Keep playing</button>
+      </div>
+    </div>
+  </div>
+
   <script src="js/engine.js"></script>
   <script src="js/ai.js"></script>
   <script src="js/i18n.js"></script>
+  <script src="js/settings.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/render.js"></script>
+  <script src="js/table.js"></script>
   <script src="js/fireworks.js"></script>
   <script src="js/main.js"></script>
 </body>

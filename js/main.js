@@ -5,7 +5,6 @@
   const DW = window.DW;
   const t = DW.t;
   const $ = (id) => document.getElementById(id);
-  const STORE = 'dicewars:';
   const COLOR_KEYS = ['purple', 'orange', 'green', 'pink', 'blue', 'yellow', 'red', 'lime'];
   const ICONS = {
     income: '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="3"/><path d="M8 5.5v5M5.5 8h5"/></svg>',
@@ -14,35 +13,24 @@
   const LOG_MAX = 300;              // throws kept in the log
   const SCORE_TAKEN = 1;            // points for a territory you capture
   const SCORE_LOST = -1;            // points for a territory you lose
+  const SPEEDS = DW.settings.SPEEDS;
+  // Holding this much of the territories, and as much of all the dice, you are
+  // offered the rest of the island, taken for you throw by throw.
+  const OVERWHELMING = { part: 2, whole: 3 };
 
-  // Your score carries over from game to game; the browser keeps it between visits.
-  const kept = read('score', 0);
-  const score = { all: typeof kept === 'number' && Number.isFinite(kept) ? Math.trunc(kept) : 0, game: 0 };
+  // The browser keeps the settings from one visit to the next, and a score that
+  // carries over from game to game.
+  const { score: kept, ...settings } = DW.settings.load(localStorage, { language: navigator.language });
+  DW.setLang(settings.lang);
+  const score = { all: kept, game: 0 };                             // `game`: what the game in hand has been worth
   const shown = (n) => (n < 0 ? '−' + -n : String(n));            // a total
   const change = (n) => (n > 0 ? '+' + n : shown(n));             // a gain or loss, with its sign
 
-  const settings = { players: 7, territories: DW.MAP_TERRITORIES, fast: false, sound: true };
-
-  function read(key, fallback) {
-    try {
-      const value = localStorage.getItem(STORE + key);
-      return value == null ? fallback : JSON.parse(value);
-    } catch (error) {
-      return fallback;
-    }
+  /** Changes a setting, and has the browser keep it. */
+  function setSetting(name, value) {
+    settings[name] = value;
+    DW.settings.save(localStorage, name, value);
   }
-
-  function write(key, value) {
-    try {
-      localStorage.setItem(STORE + key, JSON.stringify(value));
-    } catch (error) { /* storage is blocked: settings simply won't persist */ }
-  }
-
-  settings.players = Math.min(DW.MAX_PLAYERS, Math.max(DW.MIN_PLAYERS, Number(read('players', 7)) || 7));
-  settings.territories = Math.min(DW.MAP_MAX_TERRITORIES, Math.max(DW.MAP_MIN_TERRITORIES, Math.floor(Number(read('territories', DW.MAP_TERRITORIES)) || DW.MAP_TERRITORIES)));
-  settings.fast = read('fast', false) === true;
-  settings.sound = read('sound', true) !== false;
-  DW.setLang(read('lang', /^ru/i.test(navigator.language || '') ? 'ru' : 'en'));
 
   const canvas = $('board');
   const renderer = new DW.Renderer(canvas);
@@ -64,18 +52,23 @@
     run: 0,
     spectating: false,
     paused: null,
+    declined: false,                // the rest of the island was offered, and refused: not again this game
   };
   let chips = [];
 
   const humanPlayer = () => app.game.players.find((p) => p.isHuman);
   const show = (el) => { el.hidden = false; placeScore(); };
   const hide = (el) => { el.hidden = true; placeScore(); };
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const pace = (ms) => (settings.fast || reduceMotion ? ms * 0.35 : ms);
+  /** How long a pause of `ms` lasts at the speed set. */
+  const pace = (ms) => ms * SPEEDS[settings.speed].pace;
+  /** The throws that take the rest of the island for you follow fast, whatever the speed set. */
+  const swiftly = (ms) => ms * Math.min(SPEEDS[settings.speed].pace, SPEEDS[1].pace);
 
   const seed = () => (Date.now() ^ Math.floor(Math.random() * 0x100000000)) >>> 0;
-  /** A game on `map`, dealt from scratch for the chosen number of players. */
-  const deal = (map) => new DW.Game(map, { players: settings.players, rng: new DW.RNG(seed()), human: 0 });
+  /** A game on `map`, dealt from scratch as the settings have it. */
+  const deal = (map) => new DW.Game(map, {
+    players: settings.players, rng: new DW.RNG(seed()), human: 0, maxDice: settings.maxDice, start: settings.start,
+  });
   const island = () => DW.generateMap(new DW.RNG(seed()), { territories: settings.territories });
 
   function later(fn, ms) {
@@ -182,7 +175,7 @@
    * so that the island keeps clear of it.
    */
   function placeScore() {
-    $('app').classList.toggle('is-dialog', !$('menu-overlay').hidden || !$('result-overlay').hidden);
+    $('app').classList.toggle('is-dialog', !$('menu-overlay').hidden || !$('result-overlay').hidden || !$('offer-overlay').hidden);
     const el = $('score-badge');
     const box = el.getBoundingClientRect();
     const board = canvas.getBoundingClientRect();
@@ -207,8 +200,7 @@
       button.textContent = count;
       button.setAttribute('aria-pressed', String(count === settings.players));
       button.addEventListener('click', () => {
-        settings.players = count;
-        write('players', count);
+        setSetting('players', count);
         renderPlayerChoices();
         if (app.phase === 'menu' && !app.paused) redeal();    // the island on show is dealt for the new number
       });
@@ -216,13 +208,38 @@
     }
   }
 
+  /** Puts a slider where its setting stands, and fills its track up to the thumb. */
+  function paintRange(id, value, low, high) {
+    const slider = $(id);
+    slider.min = String(low);
+    slider.max = String(high);
+    slider.value = String(value);
+    slider.style.setProperty('--fill', ((value - low) / (high - low)) * 100 + '%');
+  }
+
   /** The island-size slider: how many territories the next island is cut into. */
-  function renderSize() {
-    const slider = $('size');
-    slider.value = String(settings.territories);
-    slider.style.setProperty('--fill', ((settings.territories - DW.MAP_MIN_TERRITORIES) / (DW.MAP_MAX_TERRITORIES - DW.MAP_MIN_TERRITORIES)) * 100 + '%');
-    $('size-value').textContent = t('territories.count', { n: settings.territories });
-    slider.setAttribute('aria-valuetext', $('size-value').textContent);
+  function renderIslandSize() {
+    paintRange('size', settings.territories, DW.MAP_MIN_TERRITORIES, DW.MAP_MAX_TERRITORIES);
+    const words = t('territories.count', { n: settings.territories });
+    $('size-value').textContent = words;
+    $('size').setAttribute('aria-valuetext', words);
+  }
+
+  /** The max-dice slider: the most dice a territory may hold in the next game. */
+  function renderStack() {
+    paintRange('stack', settings.maxDice, DW.STACK_MIN, DW.STACK_MAX);
+    $('stack-value').textContent = String(settings.maxDice);
+  }
+
+  /** The starting-dice scale, of five points: the one set is named above it, and lit below. */
+  function renderOpening() {
+    paintRange('opening', settings.start, DW.START_MIN, DW.START_MAX);
+    const words = t('opening.' + settings.start);
+    $('opening-value').textContent = words;
+    $('opening').setAttribute('aria-valuetext', words);
+    $('opening-scale').querySelectorAll('[data-level]').forEach((mark) => {
+      mark.classList.toggle('is-on', Number(mark.dataset.level) === settings.start);
+    });
   }
 
   // The start screen's language switch: each language is named in its own words.
@@ -238,9 +255,28 @@
     languageButtons[code] = button;
   }
 
+  // The speed, in the top bar: a button for each of the three, lit while it is the one in force.
+  const speedButtons = SPEEDS.map((speed, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn';
+    button.addEventListener('click', () => {
+      setSetting('speed', index);
+      renderSpeed();
+    });
+    $('speed').appendChild(button);
+    return button;
+  });
+
+  function renderSpeed() {
+    speedButtons.forEach((button, index) => {
+      button.textContent = t('speed.' + SPEEDS[index].name);
+      button.setAttribute('aria-pressed', String(index === settings.speed));
+    });
+  }
+
   function refreshControls() {
-    $('speed').textContent = settings.fast ? t('speed.fast') : t('speed.normal');
-    $('speed').setAttribute('aria-pressed', String(settings.fast));
+    renderSpeed();
     $('sound').classList.toggle('is-muted', !settings.sound);
     $('sound').title = settings.sound ? t('sound.on') : t('sound.off');
     $('sound').setAttribute('aria-label', settings.sound ? t('sound.on') : t('sound.off'));
@@ -248,16 +284,23 @@
     for (const code in languageButtons) languageButtons[code].setAttribute('aria-pressed', String(code === DW.lang));
     $('start').textContent = t(app.paused ? 'restart' : 'start');
     renderPlayerChoices();
-    renderSize();
+    renderIslandSize();
+    renderOpening();
+    renderStack();
+  }
+
+  /** The words the page carries in its markup, in the language in force. A rule that speaks of the stack limit names it. */
+  function renderPageText() {
+    document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n, el.dataset.i18nWith ? { n: settings[el.dataset.i18nWith] } : undefined); });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); });
+    document.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
   }
 
   function applyLanguage() {
     document.documentElement.lang = DW.lang;
     document.title = t('title');
     document.querySelector('meta[name="description"]').content = t('meta.description');
-    document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
-    document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); });
-    document.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+    renderPageText();
     $('lang').textContent = DW.lang === 'en' ? 'RU' : 'EN';
     refreshControls();
     if (app.game) {
@@ -276,15 +319,18 @@
 
   function setLanguage(code) {
     DW.setLang(code);
-    write('lang', DW.lang);
+    setSetting('lang', code);
     applyLanguage();
   }
 
   // ---- the throw on show and the log ----
 
-  const throwPanel = {
+  // Where a throw is rolled in the side panel, and the throws before it listed.
+  const table = new DW.Table({
     box: $('throw'),
     verdict: $('throw-verdict'),
+    list: $('log-list'),
+    empty: $('log-empty'),
     sides: [$('throw-attack'), $('throw-defence')].map((el) => ({
       el,
       role: el.querySelector('.throw__role'),
@@ -292,122 +338,13 @@
       total: el.querySelector('.throw__total'),
       dice: el.querySelector('.throw__dice'),
     })),
-  };
+  }, playerName, () => renderer.dpr);
 
   /** While dice roll they are the throw on show; otherwise it is the last one that settled. */
   const shownThrow = () => app.battle || app.lastThrow;
-
-  /** The panel's words: captions, totals and verdict. Run again when the language changes. */
-  function renderThrow() {
-    const battle = shownThrow();
-    throwPanel.box.classList.toggle('is-empty', !battle);
-    if (!battle) return;
-    const sides = [[0, battle.attacker, battle.attackSum, 'battle.attack'], [1, battle.defender, battle.defendSum, 'battle.defend']];
-    for (const [index, player, sum, key] of sides) {
-      const part = throwPanel.sides[index];
-      const won = battle.success === (index === 0);
-      part.role.textContent = t(key);
-      part.who.textContent = playerName(player);
-      part.el.style.setProperty('--color', DW.SKINS[player].fill);
-      part.total.textContent = battle.settled ? String(sum) : '';
-      part.total.classList.toggle('is-winner', battle.settled && won);
-    }
-    throwPanel.verdict.textContent = battle.settled ? battle.verdict : '';
-    throwPanel.verdict.classList.toggle('is-won', battle.settled && battle.success);
-    throwPanel.verdict.classList.toggle('is-lost', battle.settled && !battle.success);
-  }
-
-  // Two packs of four fit side by side along a row of a side's dice, whether or
-  // not a throw needs them; a throw of more than eight takes a second row below.
-  // The panel always keeps both rows, so that the board above it never moves.
-  const ROWS = Math.ceil(Math.ceil(DW.MAX_DICE / 4) / 2);
-  const diceSize = (width) => Math.min(16, (width - 8) / (DW.PACK_WIDTH * 2 + 1.6));
-  const rowHeight = (a) => DW.PACK_HEIGHT * a + 2;
-
-  /** Gives a side's dice their height, so the panel keeps the same room before the first throw. */
-  function sizeDice(el) {
-    const width = el.clientWidth || 160;
-    const a = diceSize(width);
-    el.style.height = (ROWS * rowHeight(a) + 2) + 'px';
-    return { width, a };
-  }
-
-  function layoutThrow() {
-    for (const part of throwPanel.sides) sizeDice(part.dice);
-  }
-
-  /** Paints the dice on show: up to three packs of four a side, two to a row, tumbling until they settle one after another. */
-  function drawThrow(now) {
-    const battle = shownThrow();
-    if (!battle) return;
-    const scale = renderer.dpr;
-    for (const [index, rolls, player] of [[0, battle.attackRolls, battle.attacker], [1, battle.defendRolls, battle.defender]]) {
-      const el = throwPanel.sides[index].dice;
-      const { width, a } = sizeDice(el);
-      const height = ROWS * rowHeight(a) + 2;
-      if (el.width !== Math.round(width * scale) || el.height !== Math.round(height * scale)) {
-        el.width = Math.round(width * scale);
-        el.height = Math.round(height * scale);
-      }
-      const ctx = el.getContext('2d');
-      ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-
-      const packs = Math.ceil(rolls.length / 4);
-      const packWidth = DW.PACK_WIDTH * a;
-      const gap = 1.6 * a;
-      const elapsed = Math.max(0, now - battle.start);
-      const progress = Math.min(1, elapsed / battle.rollMs);
-      const spin = Math.floor(elapsed / 70);
-      const used = Math.ceil(packs / 2);                    // rows of two packs this throw needs
-      const top = (ROWS - used) * rowHeight(a) / 2;         // a shorter throw sits in the middle of the room
-      for (let p = 0; p < packs; p++) {
-        const row = Math.floor(p / 2);                     // two packs to a row, read from the top
-        const across = Math.min(2, packs - row * 2);       // packs in this row
-        const left = (width - (across * packWidth + (across - 1) * gap)) / 2 + (p % 2) * (packWidth + gap);
-        const ground = top + 2 + (DW.PACK_HEIGHT / 2 - 0.5) * a + row * rowHeight(a);
-        const faces = rolls.slice(p * 4, p * 4 + 4).map((final, k) => {
-          const settle = 0.4 + 0.55 * (p * 4 + k + 1) / rolls.length;
-          return battle.settled || progress >= settle ? final : 1 + ((k * 7 + spin * (3 + k)) % 6);
-        });
-        DW.drawPack(ctx, left + packWidth / 2, ground, a, faces, DW.SKINS[player], scale);
-      }
-    }
-  }
-
-  const dot = (player) => '<i class="dot" style="--color:' + DW.SKINS[player].fill + '" aria-hidden="true"></i>';
-
-  /** The log, newest throw first, rebuilt from what has been remembered. */
-  function renderLog() {
-    const list = $('log-list');
-    const scrolled = list.scrollTop;
-    const me = app.game ? humanPlayer().id : -1;
-    list.innerHTML = '';
-    for (const entry of app.log) {
-      const item = document.createElement('li');
-      item.className = 'log__item' + (entry.attacker === me || entry.defender === me ? ' is-yours' : '');
-      item.innerHTML =
-        '<span class="log__who">' + dot(entry.attacker) + '<b class="log__from"></b>' +
-        '<span class="log__arrow" aria-hidden="true">→</span>' + dot(entry.defender) + '<b class="log__to"></b></span>' +
-        '<span class="log__score"><b class="log__attack"></b>:<b class="log__defend"></b></span>' +
-        '<span class="log__tail"></span>';
-      item.querySelector('.log__from').textContent = playerName(entry.attacker);
-      item.querySelector('.log__to').textContent = playerName(entry.defender);
-      item.querySelector('.log__attack').textContent = entry.attackSum;
-      item.querySelector('.log__attack').className = entry.success ? 'log__attack is-winner' : 'log__attack is-loser';
-      item.querySelector('.log__defend').textContent = entry.defendSum;
-      item.querySelector('.log__defend').className = entry.success ? 'log__defend is-loser' : 'log__defend is-winner';
-      const tail = item.querySelector('.log__tail');
-      tail.textContent = t('log.dice', { attack: entry.attack, defend: entry.defend }) + ' · ';
-      const word = document.createElement('b');
-      word.className = entry.success ? 'is-won' : 'is-lost';
-      word.textContent = t(entry.success ? 'log.taken' : 'log.held');
-      tail.appendChild(word);
-      list.appendChild(item);
-    }
-    $('log-empty').hidden = app.log.length > 0;
-    list.scrollTop = scrolled;
-  }
+  /** The panel's words: who threw, and how it settled. Run again when the language changes. */
+  const renderThrow = () => table.show(shownThrow());
+  const renderLog = () => table.renderLog(app.log, app.game ? humanPlayer().id : -1);
 
   function rememberThrow(battle) {
     app.log.unshift({
@@ -457,7 +394,7 @@
     $('menu-overlay').setAttribute('aria-modal', String(sheet > 0));
     placeScore();                   // the score keeps its corner, whatever else moves
     renderer.resize();
-    layoutThrow();
+    table.setStackLimit(app.game.maxDice);
   }
 
   function resetView() {
@@ -469,20 +406,23 @@
     app.battle = null;               // a roll cut short is dropped; the panel falls back to the last settled throw
   }
 
-  /** Deals the island on show again, e.g. for another number of players. */
-  function redeal() {
-    app.game = deal(app.game.map);
-    renderer.setGame(app.game);
+  /** Puts a freshly dealt game before the player: on the board, in the side panel and on the chips. */
+  function present(game) {
+    app.game = game;
+    renderer.setGame(game);
+    table.setStackLimit(game.maxDice);   // the panel keeps room for the tallest throw this game allows
     renderPlayers();
     updateHud();
   }
 
-  /** A fresh island of the chosen size, dealt for the chosen number of players. */
+  /** Deals the island on show again, e.g. for another number of players. */
+  function redeal() {
+    present(deal(app.game.map));
+  }
+
+  /** A fresh island of the chosen size, dealt as the settings have it. */
   function dealIsland() {
-    app.game = deal(island());
-    renderer.setGame(app.game);
-    renderPlayers();
-    updateHud();
+    present(deal(island()));
   }
 
   /** The start screen: a fresh island on the table to look at, and to reroll before playing. */
@@ -495,6 +435,7 @@
     $('resume').hidden = true;
     app.paused = null;
     app.spectating = false;
+    app.declined = false;
     app.phase = 'menu';
     resetView();
     clearTable();
@@ -510,7 +451,7 @@
     sound.play('click');
   }
 
-  /** Mid-game: the board stays as it is and the menu offers to resume. */
+  /** Mid-game: the board stays as it is and the menu offers to resume. An offer on the table is withdrawn; it is made again on resuming. */
   function openMenu() {
     app.run += 1;
     cancelTimers();
@@ -518,6 +459,7 @@
     app.phase = 'menu';
     resetView();
     renderThrow();
+    hide($('offer-overlay'));
     show($('menu-overlay'));
     $('resume').hidden = false;
     setStatus('tagline');
@@ -549,12 +491,13 @@
     $('resume').hidden = true;
     app.paused = null;
     app.spectating = false;
+    app.declined = false;
     resetView();
     clearTable();
     score.game = 0;                  // the next result is scored on its own; the running total carries on
+    // From the start screen the island on show is the one that gets played.
     if (restart || over) app.game = deal(restart ? app.game.map : island());
-    renderer.setGame(app.game);
-    renderPlayers();
+    present(app.game);
     beginTurn();
     syncMenu();
   }
@@ -563,6 +506,7 @@
     const game = app.game;
     if (game.winner >= 0) return finish();
     if (game.players[game.current].isHuman && !app.spectating) {
+      if (overwhelming()) return offerSweep();
       app.phase = 'human';
       setStatus('status.pick');
       sound.play('turn');
@@ -610,7 +554,6 @@
 
   /** The throw panel's verdict; called again if the language changes while it is on show. */
   function battleWords(battle) {
-    battle.labels = [t('battle.attack'), t('battle.defend')];
     battle.verdict = battle.success ? t('battle.won') : t('battle.held');
   }
 
@@ -622,18 +565,23 @@
     return { key: 'status.battle', vars: () => ({ from: playerName(attacker), to: playerName(defender) }) };
   }
 
-  /** Rolls the dice in the side panel, then applies the result and carries on. */
-  function fight(from, to, next) {
+  /**
+   * Rolls the dice in the side panel, then applies the result and carries on.
+   * A throw of the sweep (`sure`) cannot be lost, and follows fast.
+   */
+  function fight(from, to, next, sure) {
     const game = app.game;
+    const wait = sure ? swiftly : pace;
     app.phase = 'battle';
     view.selected = -1;
     view.targets = [];
     view.hover = -1;
-    const battle = game.previewAttack(from, to);
+    let battle = game.previewAttack(from, to);
+    while (sure && !battle.success) battle = game.previewAttack(from, to);   // thrown again until it is won
     battle.attacker = game.owner[from];
     battle.defender = game.owner[to];
     battle.start = performance.now();
-    battle.rollMs = pace(1000);
+    battle.rollMs = wait(1000);
     battle.settled = false;
     app.battle = battle;
     battleWords(battle);
@@ -650,7 +598,7 @@
       if (points) {
         score.all += points;
         score.game += points;
-        write('score', score.all);
+        DW.settings.save(localStorage, 'score', score.all);
         renderScore();
       }
       sound.play(battle.success ? 'win' : 'lose');
@@ -659,17 +607,18 @@
       view.focus = null;
       rememberThrow(battle);
       renderThrow();
-      later(() => afterAction(next), pace(320));
-    }, battle.rollMs + pace(650));
+      later(() => afterAction(next), wait(320));
+    }, battle.rollMs + wait(650));
   }
 
-  /** After an attack has been applied: check for knock-outs, then continue. */
+  /** After an attack has been applied: check for knock-outs, then continue. A throw of yours that leaves you holding most of the island brings the offer on. */
   function afterAction(next) {
     const game = app.game;
     renderer.invalidate();
     updateHud();
     if (game.winner >= 0) return finish();
     if (!humanPlayer().alive && !app.spectating) return eliminated();
+    if (next === humanTurn && overwhelming()) return offerSweep();
     next();
   }
 
@@ -703,8 +652,55 @@
     $('result-score').textContent = t('score.result', { change: change(score.game), total: shown(score.all) });
     $('result-watch').hidden = kind !== 'eliminated';
     show($('result-overlay'));
-    if (kind === 'victory' && !reduceMotion) fireworks.start(performance.now());
+    if (kind === 'victory') fireworks.start(performance.now());
     (kind === 'eliminated' ? $('result-watch') : $('result-again')).focus();
+  }
+
+  // ---- the rest of the island, taken for you ----
+
+  /** Whether you hold so much of the island that the rest can be taken for you: offered as your turn begins, or as a throw of yours gets you there. */
+  const overwhelming = () => !app.declined && app.game.dominates(humanPlayer().id, OVERWHELMING.part, OVERWHELMING.whole);
+
+  /** The window that asks whether the rest shall be taken for you. The game waits for the answer. */
+  function offerSweep() {
+    app.phase = 'offer';
+    updateHud();
+    show($('offer-overlay'));
+    $('offer-take').focus();
+  }
+
+  function declineSweep() {
+    app.declined = true;
+    hide($('offer-overlay'));
+    humanTurn();
+  }
+
+  /**
+   * One throw after another until the island is yours, each the one along your
+   * frontier that needs the fewest dice added first, and none that can be lost.
+   * A throw that needs more dice than it has gets them from your reserve; an
+   * empty reserve is filled with your reinforcements, as at the end of a turn.
+   */
+  function sweepStep() {
+    const game = app.game;
+    app.phase = 'battle';                               // yours no longer to play, from the first moment
+    const pair = DW.ai.sweep(game, game.current);
+    let calledUp = false;
+    for (let i = 0; i < pair.need; i++) {
+      let at = game.placeDie(pair.from);
+      if (at < 0) {                                     // nothing in reserve: a turn's reinforcements arrive
+        const info = game.startSupply();
+        setStatus('status.supply', () => ({ name: playerName(info.player), n: info.gain }));
+        updateHud();
+        sound.play('supply');
+        at = game.placeDie(pair.from);
+        calledUp = true;
+      }
+      if (at >= 0) view.pops[at] = performance.now();
+    }
+    // Reinforcements just arrived: a moment to see them, then the dice are thrown.
+    if (calledUp) return later(() => fight(pair.from, pair.to, sweepStep, true), swiftly(650));
+    fight(pair.from, pair.to, sweepStep, true);
   }
 
   function select(id) {
@@ -773,30 +769,42 @@
     if (app.phase === 'over') showMenu();
     else if (app.phase !== 'menu') openMenu();
   });
-  $('speed').addEventListener('click', () => {
-    settings.fast = !settings.fast;
-    write('fast', settings.fast);
-    refreshControls();
-  });
   $('sound').addEventListener('click', () => {
-    settings.sound = !settings.sound;
-    sound.enabled = settings.sound;
-    write('sound', settings.sound);
+    sound.enabled = !settings.sound;
+    setSetting('sound', sound.enabled);
     refreshControls();
   });
   $('lang').addEventListener('click', () => setLanguage(DW.lang === 'en' ? 'ru' : 'en'));
-  // The island-size slider. On the start screen the island on show is cut anew
-  // as it moves; in the pause menu the size waits for the next island.
-  $('size').min = String(DW.MAP_MIN_TERRITORIES);
-  $('size').max = String(DW.MAP_MAX_TERRITORIES);
+  // The start screen's sliders. On the start screen the island on show is dealt
+  // anew as one moves, so that the choice can be seen; in the pause menu a
+  // choice waits for the next game.
+  const onStartScreen = () => app.phase === 'menu' && !app.paused;
   $('size').addEventListener('input', () => {
-    settings.territories = Number($('size').value);
-    write('territories', settings.territories);
-    renderSize();
-    if (app.phase === 'menu' && !app.paused) dealIsland();
+    setSetting('territories', Number($('size').value));
+    renderIslandSize();
+    if (onStartScreen()) dealIsland();
+  });
+  $('opening').addEventListener('input', () => {
+    setSetting('start', Number($('opening').value));
+    renderOpening();
+    if (onStartScreen()) dealIsland();
+  });
+  $('stack').addEventListener('input', () => {
+    setSetting('maxDice', Number($('stack').value));
+    renderStack();
+    renderPageText();                 // the rules speak of the limit
+    if (onStartScreen()) dealIsland();
   });
   $('result-again').addEventListener('click', startGame);
   $('result-menu').addEventListener('click', showMenu);
+  $('offer-take').addEventListener('click', () => {
+    if (app.phase !== 'offer') return;
+    hide($('offer-overlay'));
+    sweepStep();
+  });
+  $('offer-stay').addEventListener('click', () => {
+    if (app.phase === 'offer') declineSweep();
+  });
   $('result-watch').addEventListener('click', () => {
     app.spectating = true;
     hide($('result-overlay'));
@@ -811,6 +819,8 @@
     if (endTurn && app.phase === 'human' && !event.repeat) {
       event.preventDefault();
       supply();
+    } else if (event.key === 'Escape' && app.phase === 'offer') {
+      declineSweep();
     } else if (event.key === 'Escape' && app.phase === 'human' && view.selected >= 0) {
       deselect();
     }
@@ -835,14 +845,14 @@
     }
     const shown = shownThrow();
     if (shown && (!shown.settled || !shown.drawn)) {
-      drawThrow(now);
+      table.draw(shown, now);
       shown.drawn = shown.settled;
     }
     if (fireworks.running) fireworks.draw(now);
   }
 
   // Exposed for tinkering from the browser console.
-  window.diceWars = { app, view, renderer, fireworks, sound, DW };
+  window.diceWars = { app, view, renderer, table, fireworks, sound, settings, score, DW };
 
   sound.enabled = settings.sound;
   applyLanguage();
