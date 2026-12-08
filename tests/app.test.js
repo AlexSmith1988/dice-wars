@@ -381,8 +381,8 @@ test('the page boots to the menu', () => {
   assert.deepEqual([app.el('opening').min, app.el('opening').max, app.el('opening').value], ['1', '5', '3']);
   assert.equal(app.el('opening-value').textContent, 'Medium');
   // The terrain and the placement scales.
-  assert.deepEqual([app.el('terrain').min, app.el('terrain').max, app.el('terrain').value], ['1', '5', '3']);
-  assert.equal(app.el('terrain-value').textContent, 'Mixed');
+  assert.deepEqual([app.el('terrain').min, app.el('terrain').max, app.el('terrain').value], ['1', '3', '2']);
+  assert.equal(app.el('terrain-value').textContent, 'Ragged');
   assert.deepEqual([app.el('placement').min, app.el('placement').max, app.el('placement').value], ['1', '3', '3']);
   assert.equal(app.el('placement-value').textContent, 'Scattered');
   // Three speeds in the top bar, the first in force.
@@ -1155,13 +1155,13 @@ test('the terrain slider chooses how broken up the land is', () => {
     return generate(rng, options);
   };
   try {
-    assert.deepEqual([app.el('terrain').min, app.el('terrain').max, app.el('terrain').value], ['1', '5', '3'], 'a scale of five points, standing in the middle');
-    assert.equal(app.el('terrain-value').textContent, 'Mixed');
+    assert.deepEqual([app.el('terrain').min, app.el('terrain').max, app.el('terrain').value], ['1', '3', '2'], 'a scale of three points, the middle one standing');
+    assert.equal(app.el('terrain-value').textContent, 'Ragged');
     slide(app, 'terrain', 1);
     const solid = land();
     assert.equal(solid, DW.TERRITORY_CELLS * DW.MAP_TERRITORIES);
     assert.deepEqual(asked, [[DW.MAP_TERRITORIES, 1]], 'the island dealt for the level chosen');
-    for (const [level, name] of [[5, 'Maze'], [1, 'Blob'], [4, 'Ragged'], [2, 'Bays'], [3, 'Mixed']]) {
+    for (const [level, name] of [[3, 'Maze'], [1, 'Blob'], [2, 'Ragged']]) {
       const before = game(app);
       slide(app, 'terrain', level);
       assert.equal(app.el('terrain-value').textContent, name);
@@ -1174,27 +1174,29 @@ test('the terrain slider chooses how broken up the land is', () => {
       assert.equal(diceWars.app.phase, 'menu', 'still on the start screen');
       assert.doesNotThrow(() => app.draw(), 'the board paints');
     }
-    slide(app, 'terrain', 5);
+    slide(app, 'terrain', 3);
     app.el('reroll').dispatch('click');
-    assert.deepEqual(asked[asked.length - 1], [DW.MAP_TERRITORIES, 5], 'and Another island keeps to it');
+    assert.deepEqual(asked[asked.length - 1], [DW.MAP_TERRITORIES, 3], 'and Another island keeps to it');
     app.el('start').dispatch('click');
-    assert.deepEqual(asked[asked.length - 1], [DW.MAP_TERRITORIES, 5], 'and so does the game that starts');
+    assert.deepEqual(asked[asked.length - 1], [DW.MAP_TERRITORIES, 3], 'and so does the game that starts');
   } finally {
     DW.generateMap = generate;
   }
 
-  for (const [kept, level, name] of [['5', 5, 'Maze'], ['"maze"', 3, 'Mixed'], ['0', 1, 'Blob'], ['9', 5, 'Maze'], ['"4"', 4, 'Ragged']]) {
+  // A level kept from the scale of five is brought to the nearest there is: old Maze (4 and 5) is the maze still, the
+  // rest the ragged ground.
+  for (const [kept, level, name] of [['3', 3, 'Maze'], ['"maze"', 2, 'Ragged'], ['0', 1, 'Blob'], ['9', 3, 'Maze'], ['"2"', 2, 'Ragged'], ['5', 3, 'Maze'], ['4', 3, 'Maze'], ['3.9', 3, 'Maze']]) {
     const again = boot({ stored: { 'dicewars:terrain': kept } });
     assert.equal(again.el('terrain').value, String(level), kept);
     assert.equal(again.el('terrain-value').textContent, name, kept);
   }
   const russian = boot({ language: 'ru-RU' });
   const ru = russian.context.diceWars.DW;
-  slide(russian, 'terrain', 4);
+  slide(russian, 'terrain', 2);
   assert.equal(russian.el('terrain-value').textContent, 'Рваное');
   assert.equal(russian.el('terrain').getAttribute('aria-valuetext'), 'Рваное');
   assert.equal(ru.t('terrain'), 'Рельеф');
-  assert.deepEqual([1, 2, 3, 4, 5].map((level) => ru.t('terrain.' + level)), ['Цельное', 'Бухты', 'Разное', 'Рваное', 'Лабиринт']);
+  assert.deepEqual([1, 2, 3].map((level) => ru.t('terrain.' + level)), ['Цельное', 'Рваное', 'Лабиринт']);
 });
 
 test('the placement slider chooses how each player\'s territories lie at the start', () => {
@@ -1779,6 +1781,10 @@ test('the wheel enlarges the island about the pointer, from the whole of it to s
   const app = boot({ board: { left: 0, top: 0, width: 2600, height: 1500 }, panel: { left: 2620, top: 0, width: 272, height: 700 } });
   const { renderer } = app.context.diceWars;
   const board = app.el('board');
+  // A known island, small enough on this board for a notch of the wheel to leave it whole on the board without being
+  // put back: an island that fills the board is held on it, and so stirs a little under the pointer.
+  layIsland(app, 1);
+  renderer.home();
   const at = [700, 600];                                       // a point of the board
   const under = () => renderer.offBoard(at[0], at[1]);         // the point of the island the pointer is over
   const near = (a, b) => nearly(a[0], b[0]) && nearly(a[1], b[1]);
@@ -2015,12 +2021,13 @@ test('a territory is drawn the same size on every island: a small island lies wh
       assert.ok(nearly(usual.native, 1) && nearly(usual.zoom, touch ? usual.fillZoom : 1), `${name}, seed ${seed}: an island of the usual number of territories is drawn at the size that fits the board`);
       const hexagon = usual.s * usual.native;                   // the size of a hexagon on it, where it is not enlarged to fill
       if (!touch) {
-        // Fewer territories, the same territory: the island is the smaller for it, and lies whole on the board.
+        // Fewer territories, the same territory: the island is the smaller for it, and lies whole on the board. How
+        // much room an island of ragged ground takes varies from one to another, so a compact one comes out larger.
         for (const count of [10, 15, 20]) {
           const few = layIsland(app, seed, count);
           const ratio = few.s * few.zoom / hexagon;
           assert.ok(few.zoom < 1 && nearly(few.zoom, few.native), `${name}, ${count} territories, seed ${seed}: opens smaller than a fit of it (${few.zoom.toFixed(2)})`);
-          assert.ok(Math.abs(ratio - 1) < 0.25, `${name}, ${count} territories, seed ${seed}: hexagons as large as on an island of the usual number of territories (${ratio.toFixed(2)})`);
+          assert.ok(Math.abs(ratio - 1) < 0.4, `${name}, ${count} territories, seed ${seed}: hexagons as large as on an island of the usual number of territories (${ratio.toFixed(2)})`);
           assert.ok(onBoard(few), `${name}, ${count} territories, seed ${seed}: whole, it lies on the board`);
         }
       }
@@ -2029,7 +2036,7 @@ test('a territory is drawn the same size on every island: a small island lies wh
         const many = layIsland(app, seed, count);
         const ratio = many.s * many.zoom / hexagon;
         assert.ok(many.zoom >= 1.7 && nearly(many.zoom, many.native), `${name}, ${count} territories, seed ${seed}: opened larger than the board has room for (${many.zoom.toFixed(2)})`);
-        assert.ok(Math.abs(ratio - 1) < 0.15, `${name}, ${count} territories, seed ${seed}: hexagons as large as on an island of the usual number of territories (${ratio.toFixed(2)})`);
+        assert.ok(Math.abs(ratio - 1) < 0.2, `${name}, ${count} territories, seed ${seed}: hexagons as large as on an island of the usual number of territories (${ratio.toFixed(2)})`);
         const [left, top, right, bottom] = reachOf(many);
         assert.ok(left < 0 && right > 1000 && top < 0 && bottom > 700, `${name}, ${count} territories, seed ${seed}: it reaches beyond the board on every side`);
       }

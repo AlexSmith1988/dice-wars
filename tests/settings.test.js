@@ -26,17 +26,17 @@ test('a first visit has every setting at its usual value, in the browser\'s lang
   }
   assert.deepEqual([DW.MAP_MIN_TERRITORIES, DW.MAP_MAX_TERRITORIES, DW.STACK_MIN, DW.STACK_MAX], [10, 100, 2, 16], 'the bounds asked for');
   assert.equal(DW.STACK_DEFAULT, 8);
-  assert.deepEqual([DW.TERRAIN_MIN, DW.TERRAIN_MAX, DW.TERRAIN_DEFAULT, DW.PLACEMENT_MIN, DW.PLACEMENT_MAX, DW.PLACEMENT_DEFAULT], [1, 5, 3, 1, 3, 3], 'terrain on a scale of five and placement on one of three, both at the middle of what there was');
+  assert.deepEqual([DW.TERRAIN_MIN, DW.TERRAIN_MAX, DW.TERRAIN_DEFAULT, DW.PLACEMENT_MIN, DW.PLACEMENT_MAX, DW.PLACEMENT_DEFAULT], [1, 3, 2, 1, 3, 3], 'terrain on a scale of three, the middle one unless chosen, and placement on one of three, at the end');
 });
 
 test('what was kept is had back as it was', () => {
   const loaded = settings.load(storageOf({
     'dicewars:players': '3', 'dicewars:territories': '41', 'dicewars:start': '4', 'dicewars:maxDice': '13',
-    'dicewars:terrain': '5', 'dicewars:placement': '1',
+    'dicewars:terrain': '3', 'dicewars:placement': '1',
     'dicewars:speed': '2', 'dicewars:sound': 'false', 'dicewars:lang': '"ru"', 'dicewars:score': '-23',
   }), { language: 'en-US' });
   assert.deepEqual(plain(loaded), plain({
-    players: 3, territories: 41, start: 4, maxDice: 13, terrain: 5, placement: 1, speed: 2, sound: false, lang: 'ru', score: -23,
+    players: 3, territories: 41, start: 4, maxDice: 13, terrain: 3, placement: 1, speed: 2, sound: false, lang: 'ru', score: -23,
   }));
 });
 
@@ -61,7 +61,7 @@ test('a value out of range is brought to the nearest end, and whole', () => {
     speed: 0, sound: true, lang: 'en', score: 0,
   }));
   assert.equal(settings.load(storageOf({ 'dicewars:maxDice': '"7.9"' }), {}).maxDice, 7, 'whole numbers only');
-  assert.equal(settings.load(storageOf({ 'dicewars:terrain': '4.9' }), {}).terrain, 4);
+  assert.equal(settings.load(storageOf({ 'dicewars:terrain': '2.9' }), {}).terrain, 2);
   assert.equal(settings.load(storageOf({ 'dicewars:placement': '2.9' }), {}).placement, 2);
 });
 

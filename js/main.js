@@ -251,7 +251,7 @@
 
   /** The starting-dice scale, of five points. */
   const renderOpening = () => renderScale('opening', 'start', 'opening', DW.START_MIN, DW.START_MAX);
-  /** The terrain scale, of five points: from one solid mass to a network of narrow corridors. */
+  /** The terrain scale, of three points: from one solid mass to a maze of corridors. */
   const renderTerrain = () => renderScale('terrain', 'terrain', 'terrain', DW.TERRAIN_MIN, DW.TERRAIN_MAX);
   /** The scale of three for how each player's territories lie at the start. */
   const renderPlacement = () => renderScale('placement', 'placement', 'placement', DW.PLACEMENT_MIN, DW.PLACEMENT_MAX);
