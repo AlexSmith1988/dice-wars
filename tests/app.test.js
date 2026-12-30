@@ -583,6 +583,31 @@ test('clicks that make no sense are refused without changing anything', () => {
   assert.equal(app.el('status').textContent, 'Pick one of your own territories.');
   board.dispatch('pointerdown', { clientX: 2, clientY: 2 });          // open sea
   assert.equal(diceWars.view.selected, -1);
+
+  const plan = humanTurnWithAttack(app);
+  board.dispatch('pointerdown', { ...plan.fromPoint, button: 3 });
+  assert.equal(diceWars.view.selected, -1, 'a button other than the left one picks nothing');
+  board.dispatch('pointerdown', plan.fromPoint);
+  assert.equal(diceWars.view.selected, plan.from, 'the left button picks the territory');
+  // A territory of yours with a single die is no target either, and says why.
+  const g = game(app);
+  const spot = (id) => {
+    const cell = g.territories[id].centre;
+    return { clientX: diceWars.renderer.centres[cell * 2], clientY: diceWars.renderer.centres[cell * 2 + 1] };
+  };
+  let weak = -1;
+  for (const id of g.territoriesOf(human)) {
+    if (id === plan.from) continue;
+    g.dice[id] = 1;
+    g.refresh(human);
+    app.draw();
+    const p = spot(id);
+    if (diceWars.renderer.territoryAt(p.clientX, p.clientY) === id) { weak = id; break; }
+  }
+  assert.ok(weak >= 0, 'a territory of yours with a single die to click');
+  board.dispatch('pointerdown', spot(weak));
+  assert.equal(diceWars.view.selected, -1, 'it cannot be picked as a new attacker');
+  assert.equal(app.el('status').textContent, 'A territory needs at least 2 dice to attack.');
 });
 
 test('the dice roll in the side panel, and the settled throw goes into the log', () => {
@@ -1776,6 +1801,21 @@ function reachOf(renderer) {
 
 const nearly = (a, b) => Math.abs(a - b) < 1e-6;
 
+test('the result is reworded when the language changes while it is on show', () => {
+  const app = boot();
+  const { diceWars } = app.context;
+  const plan = oneThrowFromWinning(app);
+  const board = app.el('board');
+  board.dispatch('pointerdown', plan.fromPoint);
+  board.dispatch('pointerdown', plan.toPoint);
+  app.runUntilIdle();
+  assert.equal(diceWars.app.phase, 'over');
+  assert.equal(app.el('result-title').textContent, 'You conquered the island!');
+  app.el('lang').dispatch('click');
+  assert.equal(app.el('result-title').textContent, 'Вы захватили остров!', 'the title follows the language');
+  assert.match(app.el('result-score').textContent, /^Счёт: /, 'and so does the score');
+});
+
 test('the wheel enlarges the island about the pointer, from the whole of it to six times that', () => {
   // A board with sea about the island on every side, so that nothing it does is cut short.
   const app = boot({ board: { left: 0, top: 0, width: 2600, height: 1500 }, panel: { left: 2620, top: 0, width: 272, height: 700 } });
@@ -1961,6 +2001,51 @@ test('on a touch screen a finger moves the map, two fingers enlarge it, and a to
   touch('pointerup', 1, [190, 350]);
   touch('pointerup', 2, [200, 350]);
   assert.equal(view.selected, -1, 'and nothing was picked along the way');
+});
+
+test('a finger that drags the map is no tap, even when it lifts where a territory could be picked', () => {
+  const app = boot({ touch: true, board: { left: 0, top: 100, width: 390, height: 700 }, panel: { left: 0, top: 400, width: 390, height: 400 } });
+  const { renderer, view } = app.context.diceWars;
+  startIntoHumanTurn(app);
+  layIsland(app, 3);
+  app.draw();
+  const board = app.el('board');
+  const touch = (type, id, [x, y]) => board.dispatch(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y + 100 });
+  const g = game(app);
+  const spot = (id) => spotOf(app, id);
+  const answers = (id) => { const s = spot(id); return renderer.territoryAt(s.clientX, s.clientY) === id; };
+  const mine = g.territoriesOf(g.current).find((id) => g.dice[id] >= 2 && answers(id));
+  assert.ok(mine != null, 'a territory that a tap would pick');
+  const at = [spot(mine).clientX, spot(mine).clientY];
+  const before = [renderer.panX, renderer.panY];
+  touch('pointerdown', 4, at);
+  touch('pointermove', 4, [at[0] - 5, at[1]]);                 // too little to be a drag yet
+  touch('pointermove', 4, [at[0] - 24, at[1]]);                // and then it travels
+  const moved = renderer.panX - before[0];
+  assert.ok(moved < -8, 'the finger carries the map with it');
+  assert.equal(renderer.territoryAt(at[0] + moved, at[1] + (renderer.panY - before[1])), mine, 'and the same territory lies under it where it lifts');
+  touch('pointerup', 4, [at[0] - 24, at[1]]);
+  assert.equal(view.selected, -1, 'a finger that has travelled is no tap, wherever it lifts');
+});
+
+test('a touch that began while it was not your turn is no tap when your turn comes round', () => {
+  const app = boot({ touch: true, board: { left: 0, top: 100, width: 390, height: 700 }, panel: { left: 0, top: 400, width: 390, height: 400 } });
+  const { renderer, view, app: state } = app.context.diceWars;
+  startIntoHumanTurn(app);
+  layIsland(app, 3);
+  app.draw();
+  const board = app.el('board');
+  const touch = (type, id, [x, y]) => board.dispatch(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y + 100 });
+  const g = game(app);
+  const spot = (id) => spotOf(app, id);
+  const mine = g.territoriesOf(g.current).find((id) => g.dice[id] >= 2 && renderer.territoryAt(spot(id).clientX, spot(id).clientY) === id);
+  assert.ok(mine != null, 'a territory that a tap would pick');
+  const at = [spot(mine).clientX, spot(mine).clientY];
+  state.phase = 'ai';                                          // the computer is taking its turn
+  touch('pointerdown', 5, at);
+  state.phase = 'human';                                       // your turn comes round while the finger rests
+  touch('pointerup', 5, at);
+  assert.equal(view.selected, -1, 'nothing is picked');
 });
 
 test('on a touch screen the island in play fills the board it is given, as far as a third larger and never so far that a die or a tag is cut off; with a mouse it fits the board', () => {

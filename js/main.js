@@ -57,6 +57,7 @@
     spectating: false,
     paused: null,
     declined: false,                // the rest of the island was offered, and refused: not again this game
+    result: null,                   // how the game ended, while its result is on show
   };
   let chips = [];
 
@@ -329,6 +330,7 @@
         battleWords(thrown);          // a roll may be on screen in the old language
         renderThrow();
       }
+      if (app.phase === 'over' && app.result) resultWords(app.result);
     }
     placeScore();                     // the score's name is wider in one language than in another
     fitMenu();                        // and so are the labels on the start sheet
@@ -459,6 +461,7 @@
     view.focus = null;
     view.pops = {};
     app.battle = null;               // a roll cut short is dropped; the panel falls back to the last settled throw
+    app.result = null;
   }
 
   /** Puts a freshly dealt game before the player: on the board, in the side panel and on the chips. */
@@ -698,13 +701,19 @@
     showResult('eliminated');
   }
 
-  function showResult(kind) {
+  /** The result's words: what happened, how many turns it took, and what it was worth. Run again when the language changes. */
+  function resultWords(kind) {
     const game = app.game;
     $('result-title').textContent = t('result.' + kind, { name: game.winner >= 0 ? playerName(game.winner) : '' });
     $('result-note').textContent = kind === 'eliminated'
       ? t('result.eliminatedNote')
       : t('result.turns', { n: game.turnCount });
     $('result-score').textContent = t('score.result', { change: change(score.game), total: shown(score.all) });
+  }
+
+  function showResult(kind) {
+    app.result = kind;
+    resultWords(kind);
     $('result-watch').hidden = kind !== 'eliminated';
     show($('result-overlay'));
     if (kind === 'victory') fireworks.start(performance.now());
@@ -781,7 +790,11 @@
     }
     if (id === view.selected) return deselect();
     if (game.canAttack(view.selected, id)) return fight(view.selected, id, humanTurn);
-    if (game.owner[id] === game.current && game.dice[id] >= 2) return select(id);
+    if (game.owner[id] === game.current) {
+      if (game.dice[id] >= 2) return select(id);
+      deselect();
+      return flash(t('status.tooFew'));
+    }
     deselect();
     flash(t('status.notAdjacent'));
   }
@@ -835,7 +848,9 @@
     } else if (drag && drag.id === event.pointerId) {
       dragTo(event);
     } else if (tap && tap.id === event.pointerId && Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY) > 8) {
-      beginDrag(event, tap);                            // the finger travels: it moves the map, it is not tapping
+      const from = tap;
+      tap = null;                                       // the finger travels: it moves the map, it is not tapping
+      beginDrag(event, from);
     }
   }
 
@@ -850,8 +865,10 @@
     const left = [...fingers.entries()][0];
     if (left) drag = { id: left[0], x: left[1].clientX, y: left[1].clientY, panX: renderer.panX, panY: renderer.panY };
     if (tap && tap.id === event.pointerId) {
+      const started = tap;
       tap = null;
-      if (!cancelled && app.phase === 'human') clickTerritory(renderer.territoryAt(...point(event)));
+      // Only a touch that began on your turn, and ends on it, is a tap on a territory.
+      if (!cancelled && started.human && app.phase === 'human') clickTerritory(renderer.territoryAt(...point(event)));
     }
   }
 
@@ -859,10 +876,11 @@
     if (event.pointerType === 'touch') {
       fingers.set(event.pointerId, where(event));
       if (fingers.size >= 2) beginPinch();
-      else tap = { id: event.pointerId, clientX: event.clientX, clientY: event.clientY };
+      else tap = { id: event.pointerId, clientX: event.clientX, clientY: event.clientY, human: app.phase === 'human' };
       return;
     }
     if (event.button === 1 || event.button === 2) return beginDrag(event);   // the wheel itself, or the right button
+    if (event.button && event.button !== 0) return;                          // no other button is a click on a territory
     if (app.phase !== 'human') return;
     clickTerritory(renderer.territoryAt(...point(event)));
   });
